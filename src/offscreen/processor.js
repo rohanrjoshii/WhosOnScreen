@@ -203,6 +203,10 @@ async function handleRecognize(frameDataArray, width, height, titleKey = '') {
     ? await decodeJpegFrame(frameDataArray, width, height)
     : frameCanvasFromPixels(frameDataArray, width, height);
 
+  // Step 0.5: Adaptive frame preprocessing for dark scenes
+  // Only enhances dark frames (mean luminance < 80); well-lit frames pass through unchanged.
+  enhanceFrameIfDark(frameCanvas);
+
   // Step 1: Detect faces
   const faces = await detectFaces(frameCanvas, width, height);
   const tDetect = performance.now();
@@ -235,8 +239,8 @@ async function handleRecognize(frameDataArray, width, height, titleKey = '') {
       // Compute embedding
       const embedding = await computeEmbedding(aligned);
 
-      // Match against cast index (threshold 0.40)
-      const { matches: faceMatches, topCandidates } = matchAgainstCast(embedding, 0.40);
+      // Match against cast index (uses adaptive confidence tiers)
+      const { matches: faceMatches, topCandidates } = matchAgainstCast(embedding);
       allCandidatesPerFace.push({ faceIndex: fIdx, topCandidates });
 
       // Take the best match that hasn't been claimed
@@ -248,7 +252,7 @@ async function handleRecognize(frameDataArray, width, height, titleKey = '') {
             name: match.name,
             character: match.character || '',
             similarity: match.similarity,
-            confidence: match.confidence || (match.similarity >= 0.48 ? 'high' : 'likely'),
+            confidence: match.confidence,
             faceBox: face.bbox,
             faceScore: face.score,
           });
@@ -668,6 +672,59 @@ function generateSimpleFingerprint(audioBuffer) {
 
   // Encode as base64-like string
   return fingerprint.map(v => v.toString(36)).join('');
+}
+
+// ─── Adaptive Frame Preprocessing ─────────────────────────────────────────────
+
+/**
+ * Gentle adaptive contrast enhancement for dark frames.
+ * Applies gamma correction only when mean luminance is low (< 80/255).
+ * Well-lit frames pass through untouched. Tuned to avoid over-sharpening
+ * artifacts that would hurt ArcFace embedding quality.
+ */
+function enhanceFrameIfDark(canvas) {
+  const ctx = canvas.getContext('2d');
+  const w = canvas.width;
+  const h = canvas.height;
+  const imageData = ctx.getImageData(0, 0, w, h);
+  const data = imageData.data;
+
+  // Sample mean luminance from ~500 evenly spaced pixels
+  let totalLuma = 0;
+  const pixelCount = data.length / 4;
+  const sampleStep = Math.max(1, Math.floor(pixelCount / 500));
+  let sampled = 0;
+
+  for (let i = 0; i < data.length; i += sampleStep * 4) {
+    totalLuma += 0.299 * data[i] + 0.587 * data[i + 1] + 0.114 * data[i + 2];
+    sampled++;
+  }
+
+  const meanLuma = totalLuma / (sampled || 1);
+
+  // Only enhance dark frames — well-lit frames pass through unchanged
+  if (meanLuma >= 80) return;
+
+  // Proportional gamma: darker frames get stronger correction
+  // meanLuma ~20 → gamma ~0.55 (strong boost)
+  // meanLuma ~60 → gamma ~0.75 (gentle boost)
+  const gamma = 0.4 + (meanLuma / 80) * 0.4; // range [0.4, 0.8]
+
+  // Build a 256-entry lookup table for speed
+  const lut = new Uint8Array(256);
+  for (let i = 0; i < 256; i++) {
+    lut[i] = Math.min(255, Math.max(0, Math.round(255 * Math.pow(i / 255, gamma))));
+  }
+
+  // Apply LUT to each RGB channel (skip alpha)
+  for (let i = 0; i < data.length; i += 4) {
+    data[i] = lut[data[i]];
+    data[i + 1] = lut[data[i + 1]];
+    data[i + 2] = lut[data[i + 2]];
+  }
+
+  ctx.putImageData(imageData, 0, 0);
+  console.log(`[wos:offscreen] Dark frame enhanced: mean luma ${meanLuma.toFixed(0)}/255 → gamma ${gamma.toFixed(2)}`);
 }
 
 function stopStream() {

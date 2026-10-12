@@ -6,8 +6,28 @@
  * season/episode numbers from the page or URL.
  */
 
+function collectAllVideos(root = document) {
+  const list = [];
+  try {
+    const videos = root.querySelectorAll('video');
+    for (const v of videos) list.push(v);
+  } catch (_) {}
+
+  // Traverse open shadow roots (e.g. web-component video players)
+  try {
+    const all = root.querySelectorAll('*');
+    for (const el of all) {
+      if (el.shadowRoot) {
+        list.push(...collectAllVideos(el.shadowRoot));
+      }
+    }
+  } catch (_) {}
+
+  return list;
+}
+
 export function getActiveVideoElement() {
-  let videos = Array.from(document.querySelectorAll('video'));
+  let videos = collectAllVideos(document);
 
   // Also check accessible same-origin iframes
   try {
@@ -16,8 +36,7 @@ export function getActiveVideoElement() {
       try {
         const doc = iframe.contentDocument || iframe.contentWindow?.document;
         if (doc) {
-          const ivs = Array.from(doc.querySelectorAll('video'));
-          if (ivs.length > 0) videos.push(...ivs);
+          videos.push(...collectAllVideos(doc));
         }
       } catch (_) {}
     }
@@ -27,17 +46,32 @@ export function getActiveVideoElement() {
 
   // Filter for real playback elements (not tiny pixels or hidden)
   const valid = videos.filter((v) => {
-    const rect = v.getBoundingClientRect();
-    return rect.width >= 280 && rect.height >= 150 && !Number.isNaN(Number(v.duration));
+    try {
+      const rect = v.getBoundingClientRect();
+      return rect.width >= 160 && rect.height >= 90;
+    } catch (_) {
+      return false;
+    }
   });
 
   if (valid.length === 0) return videos[0] || null;
 
-  // Prefer actively playing
+  // 1. Prefer actively playing video
   const playing = valid.find((v) => !v.paused && v.currentTime > 0);
   if (playing) return playing;
 
-  return valid.sort((a, b) => (b.clientWidth * b.clientHeight) - (a.clientWidth * a.clientHeight))[0];
+  // 2. Score by viewport visibility and area (largest visible)
+  const scored = valid.map((v) => {
+    const rect = v.getBoundingClientRect();
+    const area = rect.width * rect.height;
+    const inViewport = rect.top < window.innerHeight && rect.bottom > 0 && rect.left < window.innerWidth && rect.right > 0;
+    const hasSource = !!(v.currentSrc || v.src || v.querySelector('source'));
+    const score = area + (inViewport ? 1_000_000 : 0) + (hasSource ? 500_000 : 0);
+    return { video: v, score };
+  });
+
+  scored.sort((a, b) => b.score - a.score);
+  return scored[0]?.video || valid[0];
 }
 
 /**

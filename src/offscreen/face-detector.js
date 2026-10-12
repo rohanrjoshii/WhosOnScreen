@@ -17,8 +17,8 @@ let ort = null;
 let initPromise = null;
 
 const INPUT_SIZE = 640;
-const SCORE_THRESHOLD = 0.5;
-const NMS_THRESHOLD = 0.4;
+const SCORE_THRESHOLD = 0.3;
+const NMS_THRESHOLD = 0.45;
 
 /**
  * Initialize the ONNX session (called once, kept alive).
@@ -215,7 +215,7 @@ function parseSCRFDOutputs(outputs, scale, padX, padY, origW, origH) {
 
           const bw = ox2 - ox1;
           const bh = oy2 - oy1;
-          if (bw < 20 || bh < 20) continue;
+          if (bw < 12 || bh < 12) continue;
 
           // Decode landmarks (5 points × 2 coords)
           const landmarks = [];

@@ -210,8 +210,12 @@ export class WOSFaceEngine {
         if (match.confidence === 'high') {
           matchLabel = dMatch?.isSpeaker ? 'Speaking' : 'On Screen';
           matchType = dMatch?.isSpeaker ? 'speaking_match' : 'face_match';
-        } else {
+        } else if (match.confidence === 'likely') {
           matchLabel = dMatch?.isSpeaker ? 'Speaking' : 'Likely';
+          matchType = dMatch ? 'dialogue_match' : 'face_match';
+        } else {
+          // 'possible' tier — still a neural match, just lower confidence
+          matchLabel = dMatch?.isSpeaker ? 'Speaking' : 'Possible';
           matchType = dMatch ? 'dialogue_match' : 'face_match';
         }
 
@@ -236,10 +240,14 @@ export class WOSFaceEngine {
           ` [${timing.total || '?'}ms]`
         );
 
+        // Map best match confidence to overall mode confidence
+        const bestConfidence = matchedCast[0].confidence;
+        const modeConfidence = bestConfidence === 'high' ? 'high' : bestConfidence === 'likely' ? 'mid' : 'low';
+
         return {
           hasFaces: true,
           mode: 'face_detected',
-          confidence: matchedCast[0].confidence === 'high' ? 'high' : 'mid',
+          confidence: modeConfidence,
           faceCount: response.faceCount || matchedCast.length,
           matches: matchedCast,
           isDrmBlocked: false,

@@ -149,11 +149,33 @@ async function indexSingleActor(person) {
     // Align using landmarks (or bbox fallback) directly from the source headshot canvas
     const aligned = alignFace(canvas, bestFace.landmarks, bestFace.bbox);
 
-    // Compute embedding
-    const embedding = await computeEmbedding(aligned);
+    // ── Multi-crop TTA: average embeddings from original + flip + slight rotation ──
+    // This bridges the domain gap between posed headshots and in-scene video frames.
+    const embeddings = [];
+
+    // Crop 1: Original aligned face
+    const emb0 = await computeEmbedding(aligned);
+    embeddings.push(emb0);
+
+    // Crop 2: Horizontally flipped
+    try {
+      const flipped = flipImageData(aligned);
+      const embFlip = await computeEmbedding(flipped);
+      embeddings.push(embFlip);
+    } catch (_) {}
+
+    // Crop 3: Slight rotation (~5°)
+    try {
+      const rotated = rotateImageData(aligned, 5);
+      const embRot = await computeEmbedding(rotated);
+      embeddings.push(embRot);
+    } catch (_) {}
+
+    // Average the L2-normalized embeddings, then re-normalize
+    const embedding = averageEmbeddings(embeddings);
 
     castIndex.set(person.id, { embedding, name: person.name, character: person.character || '' });
-    console.log(`[wos:cast-index] ✓ Indexed ${person.name}${person.character ? ` (as ${person.character})` : ''} (face score: ${bestFace.score.toFixed(2)})`);
+    console.log(`[wos:cast-index] ✓ Indexed ${person.name}${person.character ? ` (as ${person.character})` : ''} (face score: ${bestFace.score.toFixed(2)}, ${embeddings.length} crops averaged)`);
     return person.id;
   } catch (err) {
     console.warn(`[wos:cast-index] ✗ Failed to index ${person.name}:`, err.message);
@@ -161,14 +183,20 @@ async function indexSingleActor(person) {
   }
 }
 
+// ── Confidence tier thresholds for face matching ──
+const HIGH_THRESHOLD = 0.36;
+const LIKELY_THRESHOLD = 0.28;
+const POSSIBLE_THRESHOLD = 0.22;
+
 /**
  * Match a face embedding against the current cast index.
+ * Uses soft confidence tiers instead of a rigid threshold + margin gate.
  *
  * @param {Float32Array} queryEmbedding - 512-d embedding of the detected face
- * @param {number} threshold - Minimum cosine similarity to consider a match (default: 0.40)
+ * @param {number} threshold - Minimum cosine similarity to consider a match (default: 0.22)
  * @returns {{ matches: Array<{ actorId: number, name: string, similarity: number, confidence: string }>, topCandidates: Array<{ actorId: number, name: string, similarity: number }> }}
  */
-export function matchAgainstCast(queryEmbedding, threshold = 0.40) {
+export function matchAgainstCast(queryEmbedding, threshold = POSSIBLE_THRESHOLD) {
   if (!queryEmbedding || castIndex.size === 0) {
     console.log(`[wos:cast-match] Cannot match: query=${!!queryEmbedding}, castIndex.size=${castIndex.size}`);
     return { matches: [], topCandidates: [] };
@@ -196,15 +224,37 @@ export function matchAgainstCast(queryEmbedding, threshold = 0.40) {
 
   const topCandidates = allScores.slice(0, 5);
   const logCandidates = topCandidates.map(c => `${c.name}: ${c.similarity.toFixed(3)}`).join(', ');
-  console.log(`[wos:cast-match] Top 5 cast matches: [${logCandidates}] (threshold: ${threshold})`);
+  console.log(`[wos:cast-match] Top 5 cast matches: [${logCandidates}] (tiers: high≥${HIGH_THRESHOLD}, likely≥${LIKELY_THRESHOLD}, possible≥${POSSIBLE_THRESHOLD})`);
 
   const matches = [];
   const best = topCandidates[0];
   const second = topCandidates[1];
-  const hasClearMargin = !second || best.similarity - second.similarity >= 0.035;
-  if (best && best.similarity >= threshold && hasClearMargin) {
-    const confidence = best.similarity >= 0.48 ? 'high' : 'likely';
-    matches.push({ ...best, confidence });
+
+  if (best && best.similarity >= threshold) {
+    const margin = second ? best.similarity - second.similarity : 1.0;
+
+    let confidence;
+    let accepted = false;
+
+    if (best.similarity >= HIGH_THRESHOLD) {
+      // High confidence: accept without margin check
+      confidence = 'high';
+      accepted = true;
+    } else if (best.similarity >= LIKELY_THRESHOLD) {
+      // Likely: accept with a relaxed margin (0.02) or if no close competitor
+      confidence = 'likely';
+      accepted = margin >= 0.02 || !second;
+    } else {
+      // Possible: accept with a modest margin to avoid wild guesses
+      confidence = 'possible';
+      accepted = margin >= 0.03;
+    }
+
+    if (accepted) {
+      matches.push({ ...best, confidence });
+    } else {
+      console.log(`[wos:cast-match] Best match ${best.name} (${best.similarity.toFixed(3)}) rejected: margin ${margin.toFixed(3)} too narrow at ${confidence} tier`);
+    }
   }
 
   return { matches, topCandidates };
@@ -265,6 +315,78 @@ export async function clearPersistentCastCache() {
   }
 }
 
+// ─── TTA Augmentation Helpers ────────────────────────────────────────────────
+
+/**
+ * Horizontally flip an ImageData (mirror for TTA).
+ */
+function flipImageData(imageData) {
+  const src = document.createElement('canvas');
+  src.width = imageData.width;
+  src.height = imageData.height;
+  src.getContext('2d').putImageData(imageData, 0, 0);
+
+  const dst = document.createElement('canvas');
+  dst.width = imageData.width;
+  dst.height = imageData.height;
+  const dCtx = dst.getContext('2d');
+  dCtx.translate(imageData.width, 0);
+  dCtx.scale(-1, 1);
+  dCtx.drawImage(src, 0, 0);
+  return dCtx.getImageData(0, 0, imageData.width, imageData.height);
+}
+
+/**
+ * Rotate an ImageData by a small angle (degrees) for TTA.
+ */
+function rotateImageData(imageData, angleDeg) {
+  const src = document.createElement('canvas');
+  src.width = imageData.width;
+  src.height = imageData.height;
+  src.getContext('2d').putImageData(imageData, 0, 0);
+
+  const dst = document.createElement('canvas');
+  dst.width = imageData.width;
+  dst.height = imageData.height;
+  const dCtx = dst.getContext('2d');
+  const cx = imageData.width / 2;
+  const cy = imageData.height / 2;
+  dCtx.translate(cx, cy);
+  dCtx.rotate((angleDeg * Math.PI) / 180);
+  dCtx.translate(-cx, -cy);
+  dCtx.drawImage(src, 0, 0);
+  return dCtx.getImageData(0, 0, imageData.width, imageData.height);
+}
+
+/**
+ * Average multiple L2-normalized embeddings and re-normalize.
+ */
+function averageEmbeddings(embeddings) {
+  if (embeddings.length === 0) throw new Error('No embeddings to average');
+  if (embeddings.length === 1) return embeddings[0];
+
+  const dim = embeddings[0].length;
+  const avg = new Float32Array(dim);
+
+  for (const emb of embeddings) {
+    for (let i = 0; i < dim; i++) {
+      avg[i] += emb[i];
+    }
+  }
+
+  // Divide then L2-normalize
+  let norm = 0;
+  for (let i = 0; i < dim; i++) {
+    avg[i] /= embeddings.length;
+    norm += avg[i] * avg[i];
+  }
+  norm = Math.sqrt(norm + 1e-10);
+  for (let i = 0; i < dim; i++) {
+    avg[i] /= norm;
+  }
+  return avg;
+}
+
 // ─── Helpers ─────────────────────────────────────────────────────────────────
 
 function loadImage(url) {
@@ -290,7 +412,8 @@ function loadImage(url) {
 // Offscreen documents only expose chrome.runtime, not chrome.storage. IndexedDB
 // is available in the extension origin and keeps embeddings across restarts.
 const CAST_DB_NAME = 'wos-offscreen';
-const CAST_DB_VERSION = 1;
+// Version 2: multi-crop TTA embeddings (invalidates v1 single-crop cache)
+const CAST_DB_VERSION = 2;
 const CAST_STORE = 'cast-index';
 
 function openCastDb() {
@@ -300,8 +423,13 @@ function openCastDb() {
       return;
     }
     const request = indexedDB.open(CAST_DB_NAME, CAST_DB_VERSION);
-    request.onupgradeneeded = () => {
-      request.result.createObjectStore(CAST_STORE);
+    request.onupgradeneeded = (event) => {
+      const db = request.result;
+      // Delete old store if upgrading from v1 (stale single-crop embeddings)
+      if (db.objectStoreNames.contains(CAST_STORE)) {
+        db.deleteObjectStore(CAST_STORE);
+      }
+      db.createObjectStore(CAST_STORE);
     };
     request.onsuccess = () => resolve(request.result);
     request.onerror = () => reject(request.error || new Error('Could not open cast cache'));

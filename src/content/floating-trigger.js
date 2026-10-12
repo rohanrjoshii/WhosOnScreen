@@ -53,53 +53,46 @@ export class WOSFloatingTrigger {
         display: inline-flex;
         align-items: center;
         gap: 7px;
-        padding: 8px 16px 8px 12px;
-        border-radius: 24px;
-        background: rgba(8, 10, 18, 0.92);
-        backdrop-filter: blur(40px) saturate(180%);
-        -webkit-backdrop-filter: blur(40px) saturate(180%);
-        border: 1px solid rgba(129, 140, 248, 0.15);
-        box-shadow:
-          0 0 0 1px rgba(255, 255, 255, 0.03) inset,
-          0 8px 24px rgba(0, 0, 0, 0.5),
-          0 0 1px 0 rgba(129, 140, 248, 0.2);
-        color: #f1f5f9;
+        padding: 7px 15px 7px 12px;
+        border-radius: 20px;
+        background: rgba(10, 12, 18, 0.88);
+        backdrop-filter: blur(24px) saturate(160%);
+        -webkit-backdrop-filter: blur(24px) saturate(160%);
+        border: 1px solid rgba(255, 255, 255, 0.15);
+        box-shadow: 0 4px 20px rgba(0, 0, 0, 0.5);
+        color: #ffffff;
         font-size: 12px;
-        font-weight: 700;
-        letter-spacing: 0.02em;
+        font-weight: 600;
+        letter-spacing: 0.01em;
         cursor: pointer;
         user-select: none;
         transition:
-          opacity 250ms ease,
-          transform 280ms cubic-bezier(0.34, 1.56, 0.64, 1),
-          background 200ms ease,
-          border-color 200ms ease,
-          box-shadow 200ms ease;
+          opacity 200ms ease,
+          transform 200ms cubic-bezier(0.16, 1, 0.3, 1),
+          background 150ms ease,
+          border-color 150ms ease;
         opacity: 0;
-        transform: translateY(-6px) scale(0.94);
+        transform: translateY(-4px);
         pointer-events: none;
       }
       .wos-float-pill.wos-visible {
         opacity: 0.95;
-        transform: translateY(0) scale(1);
+        transform: translateY(0);
         pointer-events: auto;
       }
       .wos-float-pill:hover {
         opacity: 1;
-        background: rgba(14, 16, 28, 0.96);
-        border-color: rgba(129, 140, 248, 0.35);
-        box-shadow:
-          0 0 0 1px rgba(255, 255, 255, 0.05) inset,
-          0 12px 32px rgba(0, 0, 0, 0.6),
-          0 0 20px rgba(129, 140, 248, 0.12);
-        transform: translateY(-2px) scale(1.03);
+        background: rgba(18, 22, 32, 0.96);
+        border-color: rgba(255, 255, 255, 0.3);
+        box-shadow: 0 6px 24px rgba(0, 0, 0, 0.6);
+        transform: translateY(-1px);
       }
       .wos-float-pill:active {
-        transform: translateY(0) scale(0.97);
+        transform: translateY(0);
       }
       .wos-float-pill:focus-visible {
-        outline: 2px solid rgba(129, 140, 248, 0.8);
-        outline-offset: 3px;
+        outline: 2px solid rgba(255, 255, 255, 0.8);
+        outline-offset: 2px;
       }
       @media (prefers-reduced-motion: reduce) {
         .wos-float-pill {
@@ -107,12 +100,12 @@ export class WOSFloatingTrigger {
         }
       }
       .wos-float-icon {
-        color: #818cf8;
+        color: rgba(255, 255, 255, 0.8);
         display: flex;
         align-items: center;
       }
       .wos-float-text {
-        color: #f1f5f9;
+        color: #ffffff;
       }
     `;
     this.shadow.appendChild(style);
@@ -244,19 +237,21 @@ export class WOSFloatingTrigger {
       return;
     }
 
-    // Dynamically position near top-right of the active video player
+    // Dynamically position near top-left of the active video player (Prime Video style)
     const rect = getElementViewportRect(video) || video.getBoundingClientRect();
     const isFullscreen = !!document.fullscreenElement;
 
-    if (!isFullscreen && rect.top >= 0 && rect.right <= window.innerWidth) {
+    if (!isFullscreen && rect.top >= 0 && rect.left >= 0) {
       const topOffset = Math.max(16, rect.top + 16);
-      const rightOffset = Math.max(20, window.innerWidth - rect.right + 20);
+      const leftOffset = Math.max(20, rect.left + 20);
       this.host.style.top = `${topOffset}px`;
-      this.host.style.right = `${rightOffset}px`;
+      this.host.style.left = `${leftOffset}px`;
+      this.host.style.right = 'auto';
     } else {
-      // Fullscreen or standard right edge dock
+      // Fullscreen or default top-left dock
       this.host.style.top = '24px';
-      this.host.style.right = '28px';
+      this.host.style.left = '28px';
+      this.host.style.right = 'auto';
     }
 
     this.isVisible = true;
