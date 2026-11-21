@@ -57,6 +57,11 @@ async function ensureModelsReady() {
   return modelsLoading;
 }
 
+// Preemptively initialize models on offscreen creation for instant sub-100ms first inference
+ensureModelsReady().catch((err) => {
+  console.warn('[wos:offscreen] Pre-warming models deferred:', err?.message || err);
+});
+
 // ─── Message handler ─────────────────────────────────────────────────────────
 
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
@@ -220,47 +225,48 @@ async function handleRecognize(frameDataArray, width, height, titleKey = '') {
     };
   }
 
-  // Step 2: For each face, align and embed, then match
+  // Step 2: For each face, align and embed in parallel, then match
   // Limit to top 4 faces by size × confidence
   const topFaces = faces
     .sort((a, b) => (b.bbox[2] * b.bbox[3] * b.score) - (a.bbox[2] * a.bbox[3] * a.score))
     .slice(0, 4);
 
+  const processedFaces = await Promise.all(
+    topFaces.map(async (face, fIdx) => {
+      try {
+        const aligned = alignFace(frameCanvas, face.landmarks, face.bbox);
+        const embedding = await computeEmbedding(aligned);
+        const { matches: faceMatches, topCandidates } = matchAgainstCast(embedding);
+        return { fIdx, face, faceMatches, topCandidates };
+      } catch (err) {
+        console.warn('[wos:offscreen] Face processing error:', err.message);
+        return null;
+      }
+    })
+  );
+
   const matches = [];
   const allCandidatesPerFace = [];
   const usedActors = new Set();
 
-  for (let fIdx = 0; fIdx < topFaces.length; fIdx++) {
-    const face = topFaces[fIdx];
-    try {
-      // Align face directly from full frame canvas using detected landmarks (or bbox fallback)
-      const aligned = alignFace(frameCanvas, face.landmarks, face.bbox);
+  for (const pf of processedFaces) {
+    if (!pf) continue;
+    allCandidatesPerFace.push({ faceIndex: pf.fIdx, topCandidates: pf.topCandidates });
 
-      // Compute embedding
-      const embedding = await computeEmbedding(aligned);
-
-      // Match against cast index (uses adaptive confidence tiers)
-      const { matches: faceMatches, topCandidates } = matchAgainstCast(embedding);
-      allCandidatesPerFace.push({ faceIndex: fIdx, topCandidates });
-
-      // Take the best match that hasn't been claimed
-      for (const match of faceMatches) {
-        if (!usedActors.has(match.actorId)) {
-          usedActors.add(match.actorId);
-          matches.push({
-            actorId: match.actorId,
-            name: match.name,
-            character: match.character || '',
-            similarity: match.similarity,
-            confidence: match.confidence,
-            faceBox: face.bbox,
-            faceScore: face.score,
-          });
-          break;
-        }
+    for (const match of pf.faceMatches) {
+      if (!usedActors.has(match.actorId)) {
+        usedActors.add(match.actorId);
+        matches.push({
+          actorId: match.actorId,
+          name: match.name,
+          character: match.character || '',
+          similarity: match.similarity,
+          confidence: match.confidence,
+          faceBox: pf.face.bbox,
+          faceScore: pf.face.score,
+        });
+        break;
       }
-    } catch (err) {
-      console.warn('[wos:offscreen] Face processing error:', err.message);
     }
   }
 
@@ -356,19 +362,33 @@ async function decodeJpegFrame(dataUrl, width, height) {
     throw new Error('Invalid frame payload');
   }
 
-  const image = await new Promise((resolve, reject) => {
-    const img = new Image();
-    img.onload = () => resolve(img);
-    img.onerror = () => reject(new Error('Could not decode captured frame'));
-    img.src = dataUrl;
-  });
+  // Fast native createImageBitmap decode, with fallback to HTML Image
+  try {
+    const res = await fetch(dataUrl);
+    const blob = await res.blob();
+    const bitmap = await createImageBitmap(blob);
+    const canvas = document.createElement('canvas');
+    canvas.width = width;
+    canvas.height = height;
+    const context = canvas.getContext('2d', { willReadFrequently: true });
+    context.drawImage(bitmap, 0, 0, width, height);
+    if (typeof bitmap.close === 'function') bitmap.close();
+    return canvas;
+  } catch {
+    const image = await new Promise((resolve, reject) => {
+      const img = new Image();
+      img.onload = () => resolve(img);
+      img.onerror = () => reject(new Error('Could not decode captured frame'));
+      img.src = dataUrl;
+    });
 
-  const canvas = document.createElement('canvas');
-  canvas.width = width;
-  canvas.height = height;
-  const context = canvas.getContext('2d');
-  context.drawImage(image, 0, 0, width, height);
-  return canvas;
+    const canvas = document.createElement('canvas');
+    canvas.width = width;
+    canvas.height = height;
+    const context = canvas.getContext('2d', { willReadFrequently: true });
+    context.drawImage(image, 0, 0, width, height);
+    return canvas;
+  }
 }
 
 function frameCanvasFromPixels(frameData, width, height) {

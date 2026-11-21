@@ -65,6 +65,7 @@ if (!window.__wosInjected) {
         season: overlay._season,
         episode: overlay._episode,
         videoInfo: vInfo,
+        durationMs: faceResult?.durationMs || null,
       });
     } catch (err) {
       console.warn('[wos] re-scan error:', err);
@@ -233,51 +234,25 @@ if (!window.__wosInjected) {
           overlay.setError(overlay._friendlyError?.(message.error) || message.error);
           sendResponse({ ok: true });
         } else {
-          (async () => {
-            const playerEl = getActivePlayerElement();
-            const fullCast = message.fullCast || [];
-            const vInfo = getActiveVideoInfo();
-            const recentDialogue = vInfo?.recentDialogue || message.videoInfo?.recentDialogue;
-            const subtitleCue = vInfo?.subtitleCue || message.videoInfo?.subtitleCue;
+          const fullCast = message.fullCast || [];
 
-            // Run real-time face detection & recognition on the video frame
-            if (playerEl && fullCast.length > 0 && !message.needsManualSearch) {
-              try {
-                const faceResult = await faceEngine.analyzeFrame(
-                  playerEl,
-                  fullCast,
-                  subtitleCue,
-                  recentDialogue,
-                  message.titleKey || overlay._indexTitleKey || message.title || overlay._title
-                );
-                if (faceResult && faceResult.matches && faceResult.matches.length > 0) {
-                  message.matches = faceResult.matches;
-                  message.mode = faceResult.mode;
-                  message.confidence = faceResult.confidence;
-                  message.isDrmBlocked = !!faceResult.isDrmBlocked;
-                  message.faceCount = faceResult.faceCount || 0;
-                }
-              } catch (err) {
-                console.warn('[wos] face detection error, fallback to leads:', err);
-              }
-            }
+          // Render a useful answer as soon as the title and cast arrive. Face
+          // matching can involve a first-use model load and should refine this
+          // view, never hold it behind a skeleton.
+          if ((!message.matches || message.matches.length === 0) && fullCast.length > 0) {
+            message.matches = fullCast.slice(0, 3).map((person) => ({
+              ...person,
+              isSceneLead: true,
+              matchType: 'top_billed',
+              matchLabel: 'Top Billed',
+              confidence: 'low',
+            }));
+            message.mode = 'top_billed';
+            message.confidence = 'low';
+          }
 
-            // Always guarantee on-screen actors are populated if cast is available
-            if ((!message.matches || message.matches.length === 0) && fullCast.length > 0) {
-              message.matches = fullCast.slice(0, 3).map((p) => ({
-                ...p,
-                isSceneLead: true,
-                matchType: 'top_billed',
-                matchLabel: 'Top Billed',
-                confidence: 'low',
-              }));
-              message.mode = 'top_billed';
-              message.confidence = 'low';
-            }
-
-            overlay.setResults(message);
-            sendResponse({ ok: true });
-          })();
+          overlay.setResults(message);
+          sendResponse({ ok: true, staged: fullCast.length > 0 && !message.needsManualSearch });
         }
         return true;
 
@@ -290,29 +265,44 @@ if (!window.__wosInjected) {
         console.log(`[wos] Cast indexing complete (${message.indexed} actors). Re-scanning active frame...`);
         if (overlay.isOpen() && overlay._fullCast && overlay._fullCast.length > 0) {
           (async () => {
+            if (overlay.currentView !== 'onscreen') return;
+
             const playerEl = getActivePlayerElement();
             if (!playerEl) return;
+
             const vInfo = getActiveVideoInfo();
-            const faceResult = await faceEngine.analyzeFrame(
-              playerEl,
-              overlay._fullCast,
-              vInfo?.subtitleCue,
-              vInfo?.recentDialogue,
-              overlay._indexTitleKey || overlay._title
-            );
-            if (faceResult?.matches && faceResult.matches.length > 0 && faceResult.mode === 'face_detected') {
-              console.log('[wos] Updating overlay with newly indexed face matches:', faceResult.matches.map(m => m.name));
-              overlay.setResults({
-                title: overlay._title,
-                titleKey: overlay._indexTitleKey,
-                matches: faceResult.matches,
-                mode: faceResult.mode,
-                confidence: faceResult.confidence,
-                fullCast: overlay._fullCast,
-                season: overlay._season,
-                episode: overlay._episode,
-                videoInfo: vInfo,
-              });
+            try {
+              const faceResult = await faceEngine.analyzeFrame(
+                playerEl,
+                overlay._fullCast,
+                vInfo?.subtitleCue,
+                vInfo?.recentDialogue,
+                overlay._indexTitleKey || overlay._title
+              );
+
+              // Do not interrupt a profile or cast view if the user navigated
+              // while the background scan was running.
+              if (!overlay.isOpen()) return;
+              if (overlay.currentView !== 'onscreen') return;
+
+              if (faceResult?.matches && faceResult.matches.length > 0 && faceResult.mode === 'face_detected') {
+                console.log('[wos] Updating overlay with newly indexed face matches:', faceResult.matches.map(m => m.name));
+                overlay.setResults({
+                  title: overlay._title,
+                  titleKey: overlay._indexTitleKey,
+                  matches: faceResult.matches,
+                  mode: faceResult.mode,
+                  confidence: faceResult.confidence,
+                  isDrmBlocked: !!faceResult.isDrmBlocked,
+                  fullCast: overlay._fullCast,
+                  season: overlay._season,
+                  episode: overlay._episode,
+                  videoInfo: vInfo,
+                  durationMs: faceResult.durationMs || null,
+                });
+              }
+            } catch (err) {
+              console.warn('[wos] Initial scene scan failed:', err);
             }
           })();
         }
@@ -326,11 +316,11 @@ if (!window.__wosInjected) {
     return true;
   });
 
-  // Dynamic scene sync: while overlay is open on 'In This Scene' and video is playing,
-  // re-evaluate the active scene every 4s to track cutting between characters
+  // Dynamic scene sync runs at a deliberately modest cadence. It keeps the
+  // answer fresh without competing with video playback for every second.
   let isSceneScanning = false;
   setInterval(async () => {
-    if (!overlay.isOpen() || overlay.currentView !== 'onscreen' || isSceneScanning) return;
+    if (document.visibilityState !== 'visible' || !overlay.isOpen() || overlay.currentView !== 'onscreen' || isSceneScanning) return;
     const playerEl = getActivePlayerElement();
     if (!playerEl || (playerEl.tagName === 'VIDEO' && playerEl.paused) || !overlay._fullCast || overlay._fullCast.length === 0) return;
 
@@ -348,7 +338,7 @@ if (!window.__wosInjected) {
         const currentIds = (overlay._matches || []).map(m => m.id).sort().join(',');
         const newIds = faceResult.matches.map(m => m.id).sort().join(',');
         if (currentIds !== newIds) {
-          console.log('[wos] Scene change detected! Updating on-screen actors:', faceResult.matches.map(m => m.name));
+          console.log(`[wos] ⚡ Scene change detected (${faceResult.durationMs}ms)! Updating on-screen actors:`, faceResult.matches.map(m => m.name));
           overlay.setResults({
             title: overlay._title,
             titleKey: overlay._indexTitleKey,
@@ -361,6 +351,7 @@ if (!window.__wosInjected) {
             season: overlay._season,
             episode: overlay._episode,
             videoInfo: vInfo,
+            durationMs: faceResult.durationMs || null,
           });
         }
       }
@@ -369,6 +360,6 @@ if (!window.__wosInjected) {
     } finally {
       isSceneScanning = false;
     }
-  }, 4000);
+  }, 3000);
 }
 

@@ -179,6 +179,8 @@ export class WOSOverlay {
       this._needsApiKey = !!data.needsApiKey;
       this._isDrmBlocked = !!data.isDrmBlocked;
       this._popularSuggestions = data.popularSuggestions || [];
+      this._durationMs = data.durationMs || null;
+      this._mode = data.mode || null;
       if (data.videoInfo) {
         this.updateVideoTime(data.videoInfo);
       }
@@ -190,6 +192,8 @@ export class WOSOverlay {
       this._needsManualSearch = false;
       this._needsApiKey = false;
       this._popularSuggestions = [];
+      this._durationMs = null;
+      this._mode = null;
     }
 
     // Default to top billed if no matches yet full cast is available
@@ -256,9 +260,6 @@ export class WOSOverlay {
       this._toggleSearchBar();
     });
 
-    titleWrap.append(this.titleText, this.searchToggleBtn);
-    titleWrap.addEventListener('click', () => this._toggleSearchBar());
-
     const closeBtn = document.createElement('button');
     closeBtn.type = 'button';
     closeBtn.className = 'wos-close-btn';
@@ -271,6 +272,8 @@ export class WOSOverlay {
       chrome.runtime.sendMessage({ type: MSG.HIDE_OVERLAY });
     });
 
+    titleWrap.append(this.titleText, this.searchToggleBtn);
+    titleWrap.addEventListener('click', () => this._toggleSearchBar());
     header.append(titleWrap, closeBtn);
 
     // Inline Search Bar (hidden by default)
@@ -408,7 +411,25 @@ export class WOSOverlay {
 
       const sectionTitle = document.createElement('div');
       sectionTitle.className = 'wos-section-title';
-      sectionTitle.textContent = 'IN THIS SCENE';
+
+      const titleSpan = document.createElement('span');
+      titleSpan.className = 'wos-section-title-text';
+      titleSpan.textContent = 'IN THIS SCENE';
+      sectionTitle.appendChild(titleSpan);
+
+      if (this._durationMs) {
+        const badge = document.createElement('span');
+        badge.className = 'wos-timing-badge';
+        badge.innerHTML = `<span class="wos-timing-bolt">⚡</span> ${this._durationMs}ms`;
+        badge.title = `Identified in ${this._durationMs} milliseconds`;
+        sectionTitle.appendChild(badge);
+      } else if (this._mode === 'face_detected' || (list && list.some(m => m.matchType === 'face_match'))) {
+        const badge = document.createElement('span');
+        badge.className = 'wos-timing-badge';
+        badge.innerHTML = `<span class="wos-timing-bolt">⚡</span> Live Match`;
+        sectionTitle.appendChild(badge);
+      }
+
       listWrapper.appendChild(sectionTitle);
 
       const cardsContainer = document.createElement('div');
@@ -484,7 +505,7 @@ export class WOSOverlay {
     }
   }
 
-  // ─── Actor Card (Strict X-Ray: Photo + Name + Character) ─────────────────
+  // ─── Actor Card (Prime X-Ray Style with Match Badges & Arrow) ───────────
 
   _createCard(person, index) {
     const card = document.createElement('div');
@@ -492,7 +513,7 @@ export class WOSOverlay {
     card.setAttribute('role', 'button');
     card.setAttribute('tabindex', '0');
     card.setAttribute('aria-label', `${person.name || 'Actor'}${person.character ? ` as ${person.character}` : ''}`);
-    card.title = `View ${person.name || 'actor'}'s profile`;
+    card.title = `View ${person.name || 'actor'}'s profile & notable works`;
     card.addEventListener('click', () => this._openActorDetail(person));
     card.addEventListener('keydown', (event) => {
       if (event.key === 'Enter' || event.key === ' ') {
@@ -518,14 +539,26 @@ export class WOSOverlay {
     }
     card.appendChild(photoWrap);
 
-    // 2. Info: Name (big) + Character (quiet)
+    // 2. Info: Name + Character + Optional Live Match Pill
     const info = document.createElement('div');
     info.className = 'wos-info';
+
+    const nameRow = document.createElement('div');
+    nameRow.className = 'wos-actor-name-row';
 
     const name = document.createElement('div');
     name.className = 'wos-actor-name';
     name.textContent = person.name || 'Unknown';
-    info.appendChild(name);
+    nameRow.appendChild(name);
+
+    if (person.matchLabel && person.matchLabel !== 'Top Billed') {
+      const tag = document.createElement('span');
+      const isLive = person.matchLabel === 'On Screen' || person.matchLabel === 'Speaking';
+      tag.className = `wos-match-pill ${isLive ? 'wos-match-pill-live' : ''}`;
+      tag.textContent = person.matchLabel;
+      nameRow.appendChild(tag);
+    }
+    info.appendChild(nameRow);
 
     if (person.character) {
       const character = document.createElement('div');
@@ -535,6 +568,12 @@ export class WOSOverlay {
     }
 
     card.appendChild(info);
+
+    // Minimal right arrow
+    const arrow = document.createElement('div');
+    arrow.className = 'wos-card-arrow';
+    arrow.innerHTML = `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 18 6-6-6-6"/></svg>`;
+    card.appendChild(arrow);
 
     card.style.setProperty('--wos-i', index);
     return card;
@@ -556,6 +595,9 @@ export class WOSOverlay {
       },
       (res) => {
         if (res?.ok && res.details && this._selectedPerson?.id === person.id) {
+          if (res.details.birthday) person.birthday = res.details.birthday;
+          if (res.details.age !== undefined && res.details.age !== null) person.age = res.details.age;
+          if (res.details.deathday) person.deathday = res.details.deathday;
           this._personDetails = res.details;
           this._renderActorDetail(person, res.details);
         }
@@ -575,7 +617,7 @@ export class WOSOverlay {
     backBtn.className = 'wos-detail-back-btn';
     const backTarget = this.previousListView === 'onscreen' ? 'In This Scene' : 'Full Cast';
     backBtn.innerHTML = `
-      <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="19" y1="12" x2="5" y2="12"/><polyline points="12 19 5 12 12 5"/></svg>
+      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="m15 18-6-6 6-6"/></svg>
       <span>${backTarget}</span>
     `;
     backBtn.addEventListener('click', () => {
@@ -585,7 +627,7 @@ export class WOSOverlay {
     });
     container.appendChild(backBtn);
 
-    // Hero: Large Photo + Name + Role
+    // Hero: Large Photo + Name + Role + Clean Single Meta Line
     const hero = document.createElement('div');
     hero.className = 'wos-detail-hero';
 
@@ -621,14 +663,32 @@ export class WOSOverlay {
 
     heroInfo.append(name, role);
 
-    if (details?.age || details?.birthday) {
-      const ageInfo = document.createElement('div');
-      ageInfo.className = 'wos-detail-submeta';
-      const birthYear = details?.birthday ? details.birthday.slice(0, 4) : '';
-      ageInfo.textContent = details?.age
-        ? `Age ${details.age}${birthYear ? ` • Born ${birthYear}` : ''}`
-        : `Born ${details.birthday}`;
-      heroInfo.appendChild(ageInfo);
+    // Clean, minimalist metadata line: e.g. "38 yrs • Mumbai, India" or "Born 1985 • Mumbai, India"
+    const bday = details?.birthday || person.birthday;
+    const dday = details?.deathday || person.deathday;
+    const age = details?.age ?? person.age ?? this._calculateAge(bday, dday);
+    const metaParts = [];
+
+    if (age !== null && age !== undefined) {
+      metaParts.push(`${age} yrs`);
+    } else if (bday) {
+      const year = String(bday).slice(0, 4);
+      if (year) metaParts.push(`Born ${year}`);
+    }
+
+    if (details?.placeOfBirth) {
+      const parts = details.placeOfBirth.split(',').map((p) => p.trim());
+      const cleanPlace = parts.length > 2 ? `${parts[0]}, ${parts[parts.length - 1]}` : details.placeOfBirth;
+      metaParts.push(cleanPlace);
+    } else if (details?.knownForDepartment && details.knownForDepartment !== 'Acting') {
+      metaParts.push(details.knownForDepartment);
+    }
+
+    if (metaParts.length > 0) {
+      const metaLine = document.createElement('div');
+      metaLine.className = 'wos-detail-submeta';
+      metaLine.textContent = metaParts.join(' • ');
+      heroInfo.appendChild(metaLine);
     }
 
     hero.appendChild(heroInfo);
@@ -642,11 +702,11 @@ export class WOSOverlay {
 
     const bioSection = document.createElement('div');
     bioSection.className = 'wos-detail-section';
-    const isLong = bioText.length > 200;
+    const isLong = bioText.length > 180;
     bioSection.innerHTML = `
-      <div class="wos-detail-section-title">Biography</div>
+      <div class="wos-detail-section-title">About</div>
       <p class="wos-detail-bio ${isLong ? 'clamped' : ''}">${this._escapeHtml(bioText)}</p>
-      ${isLong ? '<button class="wos-bio-more-btn">more</button>' : ''}
+      ${isLong ? '<button class="wos-bio-more-btn">Read more</button>' : ''}
     `;
 
     if (isLong) {
@@ -654,12 +714,12 @@ export class WOSOverlay {
       const bioP = bioSection.querySelector('.wos-detail-bio');
       moreBtn.addEventListener('click', () => {
         const isClamped = bioP.classList.toggle('clamped');
-        moreBtn.textContent = isClamped ? 'more' : 'less';
+        moreBtn.textContent = isClamped ? 'Read more' : 'Show less';
       });
     }
     container.appendChild(bioSection);
 
-    // Known For credits
+    // Famous Movies & Series filmography credits
     let credits = details?.credits || [];
     if (credits.length === 0 && person.knownFor) {
       credits = person.knownFor
@@ -680,15 +740,25 @@ export class WOSOverlay {
 
       const filmTitle = document.createElement('div');
       filmTitle.className = 'wos-detail-section-title';
-      filmTitle.textContent = 'Known For';
+      filmTitle.textContent = 'Notable Works';
       filmSection.appendChild(filmTitle);
 
       const grid = document.createElement('div');
       grid.className = 'wos-film-grid';
 
-      credits.slice(0, 6).forEach((item) => {
+      credits.slice(0, 9).forEach((item) => {
         const card = document.createElement('div');
         card.className = 'wos-film-card';
+        card.setAttribute('role', 'button');
+        card.setAttribute('tabindex', '0');
+        card.title = `Search "${item.title}" on TMDB`;
+        card.addEventListener('click', () => {
+          window.open(`https://www.themoviedb.org/search?query=${encodeURIComponent(item.title)}`, '_blank', 'noopener,noreferrer');
+        });
+
+        // Poster image or modern fallback poster card
+        const posterWrap = document.createElement('div');
+        posterWrap.className = 'wos-film-poster-wrap';
 
         if (item.posterUrl) {
           const poster = document.createElement('img');
@@ -696,19 +766,45 @@ export class WOSOverlay {
           poster.src = item.posterUrl;
           poster.alt = item.title;
           poster.loading = 'lazy';
-          card.appendChild(poster);
+          poster.onerror = () => {
+            posterWrap.innerHTML = `
+              <div class="wos-film-poster-placeholder">
+                <span class="wos-film-icon">🎬</span>
+                <span class="wos-film-poster-text">${this._escapeHtml(item.title.slice(0, 15))}</span>
+              </div>
+            `;
+          };
+          posterWrap.appendChild(poster);
         } else {
-          const ph = document.createElement('div');
-          ph.className = 'wos-film-poster-placeholder';
-          ph.textContent = '🎬';
-          card.appendChild(ph);
+          posterWrap.innerHTML = `
+            <div class="wos-film-poster-placeholder">
+              <span class="wos-film-icon">🎬</span>
+              <span class="wos-film-poster-text">${this._escapeHtml(item.title.slice(0, 15))}</span>
+            </div>
+          `;
         }
+
+        // Media type & rating badges over poster
+        if (item.rating) {
+          const ratingBadge = document.createElement('span');
+          ratingBadge.className = 'wos-film-rating-badge';
+          ratingBadge.textContent = `★ ${item.rating}`;
+          posterWrap.appendChild(ratingBadge);
+        }
+        if (item.mediaType) {
+          const typeBadge = document.createElement('span');
+          typeBadge.className = 'wos-film-type-badge';
+          typeBadge.textContent = item.mediaType === 'tv' ? 'TV' : 'Film';
+          posterWrap.appendChild(typeBadge);
+        }
+
+        card.appendChild(posterWrap);
 
         const info = document.createElement('div');
         info.className = 'wos-film-info';
         info.innerHTML = `
           <div class="wos-film-title" title="${this._escapeHtml(item.title)}">${this._escapeHtml(item.title)}</div>
-          <div class="wos-film-sub">${item.year ? item.year : ''}</div>
+          <div class="wos-film-sub">${item.year ? item.year : ''}${item.role && item.role !== 'Cast' && item.role !== 'Notable Work' ? ` • ${this._escapeHtml(item.role)}` : ''}</div>
         `;
         card.appendChild(info);
         grid.appendChild(card);
@@ -718,27 +814,44 @@ export class WOSOverlay {
       container.appendChild(filmSection);
     }
 
-    // External links
+    // External links (TMDB & IMDb) — accurately linked to prevent Lisa Simpson / random IDs
     const linksRow = document.createElement('div');
     linksRow.className = 'wos-detail-links';
 
-    const actorQuery = encodeURIComponent(person.name || '');
+    const actorName = person.name || 'Actor';
+    const actorQuery = encodeURIComponent(actorName);
 
-    const imdbLink = document.createElement('a');
-    imdbLink.className = 'wos-detail-link';
-    imdbLink.href = details?.imdbId
-      ? `https://www.imdb.com/name/${details.imdbId}`
-      : `https://www.imdb.com/find/?q=${actorQuery}`;
-    imdbLink.target = '_blank';
-    imdbLink.rel = 'noopener noreferrer';
-    imdbLink.textContent = 'IMDb ↗';
+    // Only link directly by ID if verified real TMDB ID (> 10000).
+    // Otherwise link to TMDB person search so clicking TMDB opens the real actor and their real famous movies/series!
+    const validTmdbId = details?.id && Number(details.id) > 10000
+      ? details.id
+      : person.id && Number(person.id) > 10000
+      ? person.id
+      : null;
 
     const tmdbLink = document.createElement('a');
-    tmdbLink.className = 'wos-detail-link';
-    tmdbLink.href = `https://www.themoviedb.org/person/${person.id || actorQuery}`;
+    tmdbLink.className = 'wos-detail-link wos-tmdb-link';
+    tmdbLink.href = validTmdbId
+      ? `https://www.themoviedb.org/person/${validTmdbId}`
+      : `https://www.themoviedb.org/search/person?query=${actorQuery}`;
     tmdbLink.target = '_blank';
     tmdbLink.rel = 'noopener noreferrer';
-    tmdbLink.textContent = 'TMDB ↗';
+    tmdbLink.title = `View ${actorName}'s full filmography on TMDB`;
+    tmdbLink.innerHTML = `<span class="wos-link-icon">🎬</span><span>TMDB Profile ↗</span>`;
+
+    const validImdbId = details?.imdbId && /^nm\d+$/.test(details.imdbId)
+      ? details.imdbId
+      : null;
+
+    const imdbLink = document.createElement('a');
+    imdbLink.className = 'wos-detail-link wos-imdb-link';
+    imdbLink.href = validImdbId
+      ? `https://www.imdb.com/name/${validImdbId}`
+      : `https://www.imdb.com/find/?q=${actorQuery}&s=nm`;
+    imdbLink.target = '_blank';
+    imdbLink.rel = 'noopener noreferrer';
+    imdbLink.title = `View ${actorName} on IMDb`;
+    imdbLink.innerHTML = `<span class="wos-link-icon">⭐</span><span>IMDb ↗</span>`;
 
     linksRow.append(imdbLink, tmdbLink);
     container.appendChild(linksRow);
@@ -871,12 +984,17 @@ export class WOSOverlay {
         }
         this._renderCurrentView();
       } else {
-        btn.innerHTML = `<span class="wos-music-icon">♫</span><span>No song found</span>`;
+        const errorMsg = response?.error && response.error.includes('toolbar')
+          ? 'Click toolbar icon'
+          : response?.error || 'No song found';
+        btn.innerHTML = `<span class="wos-music-icon">♫</span><span>${this._escapeHtml(errorMsg.slice(0, 24))}</span>`;
+        if (response?.error) btn.title = response.error;
         setTimeout(() => {
           btn._wosIdentifying = false;
           btn.disabled = false;
+          btn.title = '';
           btn.innerHTML = `<span class="wos-music-icon">♫</span><span>What song is this?</span>`;
-        }, 3000);
+        }, 3500);
       }
     } catch (_) {
       btn.innerHTML = `<span class="wos-music-icon">♫</span><span>Couldn't identify</span>`;
@@ -965,11 +1083,11 @@ export class WOSOverlay {
         if (res?.ok && res.data) {
           this.setResults({
             title: res.data.title,
+            titleKey: res.data.titleKey,
             matches: res.data.matches,
             fullCast: res.data.fullCast,
             needsApiKey: res.data.needsApiKey,
           });
-          requestAnimationFrame(() => this.onRescan?.());
         } else {
           this.setError(this._friendlyError(res?.error || `No matches found for "${query}".`));
         }
@@ -1067,6 +1185,38 @@ export class WOSOverlay {
       return 'Rate limit reached. Please wait a moment.';
     }
     return text || 'Something went wrong.';
+  }
+
+  _formatDate(isoDate) {
+    if (!isoDate) return '';
+    try {
+      const [yearStr, monthStr, dayStr] = isoDate.split('-');
+      const year = Number(yearStr);
+      const month = Number(monthStr);
+      const day = Number(dayStr);
+      if (!year || !month || !day) return isoDate;
+      const months = [
+        'January', 'February', 'March', 'April', 'May', 'June',
+        'July', 'August', 'September', 'October', 'November', 'December'
+      ];
+      const monthName = months[month - 1];
+      if (!monthName) return isoDate;
+      return `${monthName} ${day}, ${year}`;
+    } catch (_) {
+      return isoDate;
+    }
+  }
+
+  _calculateAge(birthday, deathday) {
+    if (!birthday) return null;
+    try {
+      const birthDate = new Date(birthday);
+      if (isNaN(birthDate.getTime())) return null;
+      const endDate = deathday ? new Date(deathday) : new Date();
+      return Math.floor((endDate - birthDate) / (365.25 * 24 * 60 * 60 * 1000));
+    } catch (_) {
+      return null;
+    }
   }
 
   _escapeHtml(str) {

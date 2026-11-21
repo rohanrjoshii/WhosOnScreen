@@ -209,6 +209,14 @@ async function runPipeline(tab) {
   const isNonMovie = !!titleResponse?.isNonMovieContent;
   let castData = null;
 
+  // Prime the local models while metadata is loading. This removes model
+  // startup from the first visible scene scan without delaying the drawer.
+  if (detectedTitle && !isNonMovie) {
+    ensureOffscreen().catch((err) => {
+      console.warn('[wos] Could not pre-warm scene matching:', err.message);
+    });
+  }
+
   // 4. Fetch cast only if detected title is film/TV content
   if (detectedTitle && !isNonMovie) {
     try {
@@ -505,8 +513,18 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   // ─── Song Identification (Audio Fingerprinting via AcoustID) ────────────────
   if (message.type === MSG.IDENTIFY_SONG) {
     const tabId = sender.tab?.id;
+    const tabUrl = sender.tab?.url || '';
+
     if (!tabId) {
-      sendResponse({ ok: false, error: 'No tab context' });
+      sendResponse({ ok: false, error: 'No active video tab context' });
+      return true;
+    }
+
+    if (tabUrl.startsWith('chrome://') || tabUrl.startsWith('chrome-extension://') || (tabUrl && !tabUrl.startsWith('http'))) {
+      sendResponse({
+        ok: false,
+        error: 'Song identification is only available on web video streaming pages.',
+      });
       return true;
     }
 
@@ -521,7 +539,12 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
             { targetTabId: tabId },
             (streamId) => {
               if (chrome.runtime.lastError) {
-                reject(new Error(chrome.runtime.lastError.message));
+                const msg = chrome.runtime.lastError.message || '';
+                if (msg.includes('activeTab') || msg.includes('invoked')) {
+                  reject(new Error("Please click the extension icon in your browser toolbar to allow audio capture on this tab."));
+                } else {
+                  reject(new Error(msg));
+                }
               } else if (!streamId) {
                 reject(new Error('No audio stream ID returned'));
               } else {
@@ -532,7 +555,6 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         });
 
         // 2. Delegate recording and AcoustID querying to the offscreen document.
-        //    No user API token needed — AcoustID is free.
         const result = await chrome.runtime.sendMessage({
           type: MSG.RECORD_AND_IDENTIFY_SONG,
           streamId,
@@ -541,10 +563,10 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
 
         sendResponse(result || { ok: false, error: 'No response from audio recognition processor' });
       } catch (err) {
-        console.error('[wos:bg] Song identification error:', err);
+        console.warn('[wos:bg] Song identification notice:', err.message);
         sendResponse({
           ok: false,
-          error: err.message || 'Failed to identify song',
+          error: err.message || 'Failed to capture tab audio for song identification.',
         });
       }
     })();

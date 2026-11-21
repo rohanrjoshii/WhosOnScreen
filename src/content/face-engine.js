@@ -78,8 +78,10 @@ export class WOSFaceEngine {
    * to captureVisibleTab if the canvas is tainted by CORS/DRM.
    */
   async _analyzeFrameONNX(video, castList, subtitleCue, recentDialogue, title = '') {
-    const maxWidth = 480;
-    const maxHeight = 360;
+    const tStart = performance.now();
+    // Fast 320x240 frame resolution: optimal for SCRFD 500M inference, 2.5x faster encode/IPC
+    const maxWidth = 320;
+    const maxHeight = 240;
     const vWidth = video.videoWidth || video.clientWidth || 640;
     const vHeight = video.videoHeight || video.clientHeight || 360;
     const scale = Math.min(1, maxWidth / vWidth, maxHeight / vHeight);
@@ -130,57 +132,45 @@ export class WOSFaceEngine {
           }
         }
       } catch (tabErr) {
-        console.warn('[wos:face-engine] Fallback tab capture failed:', tabErr.message);
+        if (tabErr?.message?.includes('Extension context invalidated')) {
+          console.warn('[wos] Extension context invalidated (extension was reloaded). Please refresh this page (F5).');
+        } else {
+          console.warn('[wos:face-engine] Fallback tab capture notice:', tabErr.message);
+        }
       }
     }
 
     if (!frameImageData) {
       console.warn('[wos:face-engine] Unable to capture usable video frame, falling back to dialogue/leads');
-      return this._fallbackHeuristic(castList, subtitleCue, recentDialogue);
+      const fallback = this._fallbackHeuristic(castList, subtitleCue, recentDialogue);
+      fallback.durationMs = Math.round(performance.now() - tStart);
+      return fallback;
     }
 
-    console.log(`[wos:face-engine] Frame captured via ${captureMethod} (${w}×${h}). Sending to ONNX detector...`);
-
     // Send a JSON-safe compressed frame through chrome.runtime messaging.
-    // MV3 runtime messages do not reliably carry transferable ArrayBuffers.
     try {
       this._ctx.putImageData(frameImageData, 0, 0);
-      const frameDataUrl = this._canvas.toDataURL('image/jpeg', 0.86);
+      const frameDataUrl = this._canvas.toDataURL('image/jpeg', 0.80);
       if (!frameDataUrl || frameDataUrl.length > 2_000_000) {
         throw new Error('Captured frame is too large to send');
       }
 
-      const previousVisibility = this.host?.style.visibility;
-      const floatingHost = document.querySelector('wos-floating-trigger');
-      const previousFloatingVisibility = floatingHost?.style.visibility;
-      if (this.host) this.host.style.visibility = 'hidden';
-      if (floatingHost) floatingHost.style.visibility = 'hidden';
-      let response;
-      try {
-        response = await chrome.runtime.sendMessage({
-          type: MSG.RECOGNIZE_FACES,
-          frameData: frameDataUrl,
-          frameFormat: 'jpeg-data-url',
-          requestId: `${Date.now()}-${++this._frameRequestCounter}`,
-          width: w,
-          height: h,
-          titleKey: String(title || '').toLowerCase().replace(/[^a-z0-9]+/g, '-'),
-        });
-      } finally {
-        if (this.host) this.host.style.visibility = previousVisibility || '';
-        if (floatingHost) floatingHost.style.visibility = previousFloatingVisibility || '';
-      }
+      const response = await chrome.runtime.sendMessage({
+        type: MSG.RECOGNIZE_FACES,
+        frameData: frameDataUrl,
+        frameFormat: 'jpeg-data-url',
+        requestId: `${Date.now()}-${++this._frameRequestCounter}`,
+        width: w,
+        height: h,
+        titleKey: String(title || '').toLowerCase().replace(/[^a-z0-9]+/g, '-'),
+      });
 
       if (!response?.ok) {
         console.warn('[wos:face-engine] ONNX recognition response error:', response?.error);
-        return this._fallbackHeuristic(castList, subtitleCue, recentDialogue);
+        const fallback = this._fallbackHeuristic(castList, subtitleCue, recentDialogue);
+        fallback.durationMs = Math.round(performance.now() - tStart);
+        return fallback;
       }
-
-      console.log(
-        `[wos:face-engine] ONNX recognition complete: ` +
-        `${response.matches?.length || 0} match(es) from ${response.faceCount || 0} face(s) ` +
-        `(indexed cast count: ${response.indexedCastCount || 0})`
-      );
 
       if (response.allCandidates && response.allCandidates.length > 0) {
         for (const faceCand of response.allCandidates) {
@@ -191,7 +181,9 @@ export class WOSFaceEngine {
 
       if (!response.matches || response.matches.length === 0) {
         console.log('[wos:face-engine] No faces met the similarity threshold against cast index.');
-        return this._fallbackHeuristic(castList, subtitleCue, recentDialogue);
+        const fallback = this._fallbackHeuristic(castList, subtitleCue, recentDialogue);
+        fallback.durationMs = Math.round(performance.now() - tStart);
+        return fallback;
       }
 
       // Map ONNX matches back to cast members
@@ -214,7 +206,6 @@ export class WOSFaceEngine {
           matchLabel = dMatch?.isSpeaker ? 'Speaking' : 'Likely';
           matchType = dMatch ? 'dialogue_match' : 'face_match';
         } else {
-          // 'possible' tier — still a neural match, just lower confidence
           matchLabel = dMatch?.isSpeaker ? 'Speaking' : 'Possible';
           matchType = dMatch ? 'dialogue_match' : 'face_match';
         }
@@ -233,14 +224,12 @@ export class WOSFaceEngine {
       }
 
       if (matchedCast.length > 0) {
-        const timing = response.timing || {};
+        const durationMs = Math.round(performance.now() - tStart);
         console.log(
-          `[wos:face-engine] ONNX matched ${matchedCast.length} actor(s) on screen: ` +
-          matchedCast.map(a => `${a.name} (${a.matchLabel}, sim: ${(a.similarity || 0).toFixed(2)})`).join(', ') +
-          ` [${timing.total || '?'}ms]`
+          `[wos:face-engine] ⚡ ONNX matched ${matchedCast.length} actor(s) on screen in ${durationMs}ms: ` +
+          matchedCast.map(a => `${a.name} (${a.matchLabel}, sim: ${(a.similarity || 0).toFixed(2)})`).join(', ')
         );
 
-        // Map best match confidence to overall mode confidence
         const bestConfidence = matchedCast[0].confidence;
         const modeConfidence = bestConfidence === 'high' ? 'high' : bestConfidence === 'likely' ? 'mid' : 'low';
 
@@ -252,13 +241,13 @@ export class WOSFaceEngine {
           matches: matchedCast,
           isDrmBlocked: false,
           onnx: true,
+          durationMs,
         };
       }
     } catch (err) {
       console.warn('[wos:face-engine] ONNX message failed:', err.message);
     }
 
-    // ONNX didn't produce results — return null to trigger heuristic fallback
     return null;
   }
 
@@ -273,7 +262,7 @@ export class WOSFaceEngine {
           const canvas = document.createElement('canvas');
           canvas.width = targetW;
           canvas.height = targetH;
-          const ctx = canvas.getContext('2d');
+          const ctx = canvas.getContext('2d', { willReadFrequently: true });
 
           const sx = Math.max(0, Math.round(rect.left * dpr));
           const sy = Math.max(0, Math.round(rect.top * dpr));

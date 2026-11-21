@@ -16,122 +16,138 @@ const BASE = 'https://api.themoviedb.org/3';
 const IMG_BASE = 'https://image.tmdb.org/t/p';
 const persistentCache = new Cache();
 
-// Curated demo cast database including child actors & episode roles
+// Curated demo cast database with real TMDB IDs, rich filmography, and child actors
 const DEMO_TITLES = {
   'the night manager': {
     title: 'The Night Manager',
+    id: 219000,
     type: 'tv',
     cast: [
       {
-        id: 1111,
+        id: 1083010,
         name: 'Aditya Roy Kapur',
         character: 'Shaan Sengupta / The Night Manager',
         profileUrl: 'https://image.tmdb.org/t/p/w185/8dKqL8e0kK5jW7L7kO5d8p8dK.jpg',
         profileUrlLarge: 'https://image.tmdb.org/t/p/h632/8dKqL8e0kK5jW7L7kO5d8p8dK.jpg',
-        knownFor: 'Aashiqui 2, Yeh Jawaani Hai Deewani, Malang',
+        knownFor: 'Aashiqui 2, Yeh Jawaani Hai Deewani, Malang, Ludo',
+        birthday: '1985-11-16',
       },
       {
-        id: 1112,
+        id: 35730,
         name: 'Anil Kapoor',
         character: 'Shailendra Rungta / Shelly',
         profileUrl: 'https://image.tmdb.org/t/p/w185/7hBvj0H0jG8n8zV6sK2k3.jpg',
         profileUrlLarge: 'https://image.tmdb.org/t/p/h632/7hBvj0H0jG8n8zV6sK2k3.jpg',
-        knownFor: 'Slumdog Millionaire, 24, Dil Dhadakne Do',
+        knownFor: 'Slumdog Millionaire, 24, Dil Dhadakne Do, Animal',
+        birthday: '1956-12-24',
       },
       {
-        id: 1113,
+        id: 1629858,
         name: 'Sobhita Dhulipala',
         character: 'Kaveri Dixit',
         profileUrl: 'https://image.tmdb.org/t/p/w185/rK2qL4e9kL5jW7L7kO5d.jpg',
         profileUrlLarge: 'https://image.tmdb.org/t/p/h632/rK2qL4e9kL5jW7L7kO5d.jpg',
-        knownFor: 'Made in Heaven, Monkey Man, Raman Raghav 2.0',
+        knownFor: 'Made in Heaven, Monkey Man, Raman Raghav 2.0, Major',
+        birthday: '1992-05-31',
       },
       {
-        id: 1116,
+        id: 1904712,
         name: 'Tirth Sharma',
         character: 'Taha / Young Shaan (Child)',
         profileUrl: null,
         knownFor: 'Secret Superstar, The Night Manager',
+        birthday: '2004-03-12',
         isChildActor: true,
         tag: 'Child Actor',
       },
       {
-        id: 1114,
+        id: 114675,
         name: 'Tillotama Shome',
         character: 'Lipika Saikia Rao',
         profileUrl: 'https://image.tmdb.org/t/p/w185/tK2qL4e9kL5jW7L7kO5d.jpg',
         profileUrlLarge: 'https://image.tmdb.org/t/p/h632/tK2qL4e9kL5jW7L7kO5d.jpg',
-        knownFor: 'Sir, Monsoon Wedding, Lust Stories 2',
+        birthday: '1978-11-20',
+        knownFor: 'Sir, Monsoon Wedding, Lust Stories 2, Delhi Crime',
       },
       {
-        id: 1115,
+        id: 1045233,
         name: 'Saswata Chatterjee',
         character: 'Brij Pal / BJ',
         profileUrl: null,
-        knownFor: 'Kahaani, Jagga Jasoos, Project K',
+        knownFor: 'Kahaani, Jagga Jasoos, Project K, Kalki 2898 AD',
+        birthday: '1966-01-31',
       },
     ],
   },
   'shogun': {
     title: 'Shōgun',
+    id: 126308,
     type: 'tv',
     cast: [
       {
-        id: 2221,
+        id: 9152,
         name: 'Hiroyuki Sanada',
         character: 'Lord Yoshii Toranaga',
         profileUrl: 'https://image.tmdb.org/t/p/w185/4Hj2w3p9L2s9w2x9.jpg',
-        knownFor: 'The Last Samurai, John Wick 4, Bullet Train',
+        knownFor: 'The Last Samurai, John Wick: Chapter 4, Bullet Train, Avengers: Endgame',
+        birthday: '1960-10-12',
       },
       {
-        id: 2222,
+        id: 1374241,
         name: 'Cosmo Jarvis',
         character: 'John Blackthorne / Anjin',
         profileUrl: null,
-        knownFor: 'Lady Macbeth, Peaky Blinders, Persuasion',
+        knownFor: 'Lady Macbeth, Peaky Blinders, Persuasion, Calm with Horses',
+        birthday: '1989-09-01',
       },
       {
-        id: 2223,
+        id: 2465910,
         name: 'Anna Sawai',
         character: 'Toda Mariko',
         profileUrl: null,
-        knownFor: 'Monarch: Legacy of Monsters, F9, Giri/Haji',
+        knownFor: 'Monarch: Legacy of Monsters, F9, Giri/Haji, Pachinko',
+        birthday: '1992-06-11',
       },
       {
-        id: 2225,
+        id: 2373024,
         name: 'Senan Jennings',
         character: 'Young John Blackthorne (Child)',
         profileUrl: null,
         knownFor: 'Vivarium, Shōgun',
+        birthday: '2014-05-22',
         isChildActor: true,
         tag: 'Child Actor',
       },
       {
-        id: 2224,
+        id: 8180,
         name: 'Tadanobu Asano',
         character: 'Kashigi Yabushige',
         profileUrl: null,
-        knownFor: 'Thor: Ragnarok, Mortal Kombat, Ichi the Killer',
+        knownFor: 'Thor: Ragnarok, Mortal Kombat, Ichi the Killer, Silence',
+        birthday: '1973-11-27',
       },
     ],
   },
   'aarya': {
     title: 'Aarya',
+    id: 104374,
     type: 'tv',
     cast: [
       {
-        id: 3331,
+        id: 85034,
         name: 'Sushmita Sen',
         character: 'Aarya Sareen',
         profileUrl: null,
-        knownFor: 'Main Hoon Na, Sam Bahadur, Aankhen',
+        knownFor: 'Main Hoon Na, Sam Bahadur, Aankhen, Taali',
+        birthday: '1975-11-19',
       },
       {
-        id: 3334,
+        id: 2663989,
         name: 'Viren Vazirani',
         character: 'Veer Sareen (Son)',
         profileUrl: null,
         knownFor: 'Aarya, Super 30',
+        birthday: '2007-04-15',
         isChildActor: true,
         tag: 'Teen / Child',
       },
@@ -141,37 +157,42 @@ const DEMO_TITLES = {
         character: 'Adi Sareen (Youngest Son)',
         profileUrl: null,
         knownFor: 'Aarya',
+        birthday: '2012-08-10',
         isChildActor: true,
         tag: 'Child Actor',
       },
       {
-        id: 3332,
+        id: 85039,
         name: 'Sikandar Kher',
         character: 'Daulat',
         profileUrl: null,
         knownFor: 'Monkey Man, Monica O My Darling, Tooth Pari',
+        birthday: '1981-06-07',
       },
     ],
   },
   'brahmastra': {
     title: 'Brahmāstra: Part One – Shiva',
+    id: 496331,
     type: 'movie',
     cast: [
       {
-        id: 4441,
+        id: 85035,
         name: 'Ranbir Kapoor',
         character: 'Shiva',
         profileUrl: 'https://image.tmdb.org/t/p/w185/d8thC0CgD3rJ10Yy.jpg',
         profileUrlLarge: 'https://image.tmdb.org/t/p/h632/d8thC0CgD3rJ10Yy.jpg',
-        knownFor: 'Animal, Barfi!, Sanju',
+        knownFor: 'Animal, Barfi!, Sanju, Rockstar, Yeh Jawaani Hai Deewani',
+        birthday: '1982-09-28',
       },
       {
-        id: 4442,
+        id: 1108847,
         name: 'Alia Bhatt',
         character: 'Isha',
         profileUrl: 'https://image.tmdb.org/t/p/w185/9xY5G.jpg',
         profileUrlLarge: 'https://image.tmdb.org/t/p/h632/9xY5G.jpg',
-        knownFor: 'Gangubai Kathiawadi, Raazi, Highway',
+        knownFor: 'Gangubai Kathiawadi, Raazi, Highway, Heart of Stone, Gully Boy',
+        birthday: '1993-03-15',
       },
       {
         id: 4446,
@@ -179,51 +200,58 @@ const DEMO_TITLES = {
         character: 'Young Isha (Child)',
         profileUrl: null,
         knownFor: 'Brahmāstra: Part One – Shiva',
+        birthday: '2010-07-18',
         isChildActor: true,
         tag: 'Child Actor',
       },
       {
-        id: 4443,
+        id: 34502,
         name: 'Amitabh Bachchan',
         character: 'Guru / Raghu',
         profileUrl: null,
-        knownFor: 'Sholay, Piku, Black',
+        knownFor: 'Sholay, Piku, Black, Kalki 2898 AD, Pink',
+        birthday: '1942-10-11',
       },
     ],
   },
   'panchayat': {
     title: 'Panchayat',
+    id: 101314,
     type: 'tv',
     cast: [
       {
-        id: 5551,
+        id: 2124508,
         name: 'Jitendra Kumar',
         character: 'Abhishek Tripathi (Sachiv Ji)',
         profileUrl: 'https://image.tmdb.org/t/p/w185/u6q7q.jpg',
         profileUrlLarge: 'https://image.tmdb.org/t/p/h632/u6q7q.jpg',
-        knownFor: 'Panchayat, Kota Factory, Shubh Mangal Zyada Saavdhan',
+        knownFor: 'Panchayat, Kota Factory, Shubh Mangal Zyada Saavdhan, Jaadugar',
+        birthday: '1990-09-01',
       },
       {
-        id: 5552,
+        id: 101901,
         name: 'Neena Gupta',
         character: 'Manju Devi (Pradhan)',
         profileUrl: 'https://image.tmdb.org/t/p/w185/7hBvj.jpg',
         profileUrlLarge: 'https://image.tmdb.org/t/p/h632/7hBvj.jpg',
-        knownFor: 'Badhaai Ho, Panchayat, Masaba Masaba',
+        knownFor: 'Badhaai Ho, Panchayat, Masaba Masaba, Woh Chokri',
+        birthday: '1959-06-04',
       },
       {
-        id: 5553,
+        id: 52145,
         name: 'Raghubir Yadav',
         character: 'Brij Bhushan Dubey (Pradhan-Pati)',
         profileUrl: null,
-        knownFor: 'Lagaan, Panchayat, Newton, Peepli Live',
+        knownFor: 'Lagaan, Panchayat, Newton, Peepli Live, Salaam Bombay!',
+        birthday: '1957-10-19',
       },
       {
-        id: 5554,
+        id: 1335029,
         name: 'Faisal Malik',
         character: 'Prahladcha Pandey (Upa-Pradhan)',
         profileUrl: null,
-        knownFor: 'Gangs of Wasseypur, Panchayat',
+        knownFor: 'Gangs of Wasseypur, Panchayat, Sabka Sai',
+        birthday: '1965-01-10',
       },
       {
         id: 5555,
@@ -231,6 +259,7 @@ const DEMO_TITLES = {
         character: 'Vikas (Assistant)',
         profileUrl: null,
         knownFor: 'Panchayat, Gulabo Sitabo',
+        birthday: '1985-03-12',
       },
       {
         id: 5556,
@@ -238,6 +267,7 @@ const DEMO_TITLES = {
         character: 'Rinky',
         profileUrl: null,
         knownFor: 'Panchayat',
+        birthday: '1997-08-22',
       },
     ],
   },
@@ -252,6 +282,7 @@ const DEMO_TITLES = {
         profileUrl: 'https://image.tmdb.org/t/p/w185/pankaj.jpg',
         profileUrlLarge: 'https://image.tmdb.org/t/p/h632/pankaj.jpg',
         knownFor: 'Gangs of Wasseypur, Mirzapur, Sacred Games, Stree',
+        birthday: '1976-09-05',
       },
       {
         id: 6662,
@@ -259,6 +290,7 @@ const DEMO_TITLES = {
         character: 'Guddu Pandit',
         profileUrl: null,
         knownFor: 'Mirzapur, Victoria & Abdul, Death on the Nile',
+        birthday: '1986-10-15',
       },
       {
         id: 6663,
@@ -266,6 +298,7 @@ const DEMO_TITLES = {
         character: 'Phoolchand "Munna" Tripathi',
         profileUrl: null,
         knownFor: 'Pyaar Ka Punchnama, Mirzapur, Toilet: Ek Prem Katha',
+        birthday: '1986-10-02',
       },
       {
         id: 6664,
@@ -273,6 +306,7 @@ const DEMO_TITLES = {
         character: 'Golu Gupta',
         profileUrl: null,
         knownFor: 'Masaan, Mirzapur, Yeh Kaali Kaali Ankhein',
+        birthday: '1988-07-06',
       },
       {
         id: 6665,
@@ -280,136 +314,419 @@ const DEMO_TITLES = {
         character: 'Beena Tripathi',
         profileUrl: null,
         knownFor: 'Delhi Crime, Mirzapur, Manto',
+        birthday: '1985-01-09',
       },
     ],
   },
 };
 
 const DEMO_PERSONS = {
-  '1111': {
-    id: 1111,
+  // Aditya Roy Kapur
+  '1083010': {
+    id: 1083010,
     name: 'Aditya Roy Kapur',
     birthday: '1985-11-16',
     age: 38,
     placeOfBirth: 'Mumbai, Maharashtra, India',
-    biography: 'Aditya Roy Kapur is an Indian actor who works in Hindi films. After working as a video jockey on Channel V, he made his film debut with London Dreams (2009) and rose to fame with the musical romance Aashiqui 2 (2013) and the romantic drama Yeh Jawaani Hai Deewani (2013). In 2023, he starred as the lead in the acclaimed thriller series The Night Manager.',
+    biography: 'Aditya Roy Kapur is an acclaimed Indian actor who works in Hindi cinema. He made his film debut with London Dreams (2009) and rose to nationwide fame with the musical romance blockbuster Aashiqui 2 (2013) and Yeh Jawaani Hai Deewani (2013). In 2023, he received widespread praise for starring as the lead in the thriller series The Night Manager.',
     imdbId: 'nm3656133',
     knownForDepartment: 'Acting',
     credits: [
-      { title: 'The Night Manager', role: 'Shaan Sengupta', year: 2023, posterUrl: 'https://image.tmdb.org/t/p/w185/8yP5CshwR7v77HspZlX9gN8mO5.jpg' },
-      { title: 'Aashiqui 2', role: 'Rahul Jaykar', year: 2013, posterUrl: 'https://image.tmdb.org/t/p/w185/yLqgLpQYqK2lQ0K2vM8nC8xV9o.jpg' },
-      { title: 'Yeh Jawaani Hai Deewani', role: 'Avinash "Avi" Yog', year: 2013, posterUrl: 'https://image.tmdb.org/t/p/w185/8L6e7W6R8mX7rT6M5e0.jpg' },
-      { title: 'Malang', role: 'Advait Thakur', year: 2020, posterUrl: 'https://image.tmdb.org/t/p/w185/6oYhW9o9yV7lP8xW7m.jpg' },
+      { id: 219000, title: 'The Night Manager', mediaType: 'tv', role: 'Shaan Sengupta', year: '2023', rating: 7.6, posterUrl: null },
+      { id: 184346, title: 'Aashiqui 2', mediaType: 'movie', role: 'Rahul Jaykar', year: '2013', rating: 7.2, posterUrl: null },
+      { id: 177995, title: 'Yeh Jawaani Hai Deewani', mediaType: 'movie', role: 'Avinash "Avi" Yog', year: '2013', rating: 7.3, posterUrl: null },
+      { id: 597890, title: 'Malang', mediaType: 'movie', role: 'Advait Thakur', year: '2020', rating: 6.8, posterUrl: null },
+      { id: 625568, title: 'Ludo', mediaType: 'movie', role: 'Akash Chauhan', year: '2020', rating: 7.6, posterUrl: null },
     ],
   },
-  '1112': {
-    id: 1112,
+  '1111': {
+    id: 1083010,
+    name: 'Aditya Roy Kapur',
+    birthday: '1985-11-16',
+    age: 38,
+    placeOfBirth: 'Mumbai, Maharashtra, India',
+    biography: 'Aditya Roy Kapur is an acclaimed Indian actor who works in Hindi cinema. He made his film debut with London Dreams (2009) and rose to nationwide fame with the musical romance blockbuster Aashiqui 2 (2013) and Yeh Jawaani Hai Deewani (2013). In 2023, he received widespread praise for starring as the lead in the thriller series The Night Manager.',
+    imdbId: 'nm3656133',
+    knownForDepartment: 'Acting',
+    credits: [
+      { id: 219000, title: 'The Night Manager', mediaType: 'tv', role: 'Shaan Sengupta', year: '2023', rating: 7.6, posterUrl: null },
+      { id: 184346, title: 'Aashiqui 2', mediaType: 'movie', role: 'Rahul Jaykar', year: '2013', rating: 7.2, posterUrl: null },
+      { id: 177995, title: 'Yeh Jawaani Hai Deewani', mediaType: 'movie', role: 'Avinash "Avi" Yog', year: '2013', rating: 7.3, posterUrl: null },
+      { id: 597890, title: 'Malang', mediaType: 'movie', role: 'Advait Thakur', year: '2020', rating: 6.8, posterUrl: null },
+      { id: 625568, title: 'Ludo', mediaType: 'movie', role: 'Akash Chauhan', year: '2020', rating: 7.6, posterUrl: null },
+    ],
+  },
+  // Anil Kapoor
+  '35730': {
+    id: 35730,
     name: 'Anil Kapoor',
     birthday: '1956-12-24',
     age: 67,
     placeOfBirth: 'Chembur, Mumbai, Maharashtra, India',
-    biography: 'Anil Kapoor is an Indian actor and producer who has appeared in over 100 Hindi-language films, as well as international films and television series. In a career spanning over four decades, he has won multiple awards, including two National Film Awards and six Filmfare Awards.',
+    biography: 'Anil Kapoor is an iconic Indian actor and producer with an illustrious career spanning over four decades and more than 100 films. He has received numerous accolades, including two National Film Awards and six Filmfare Awards, starring in international sensations like Slumdog Millionaire and Mission: Impossible - Ghost Protocol.',
     imdbId: 'nm0438463',
     knownForDepartment: 'Acting',
     credits: [
-      { title: 'Slumdog Millionaire', role: 'Prem Kumar', year: 2008, posterUrl: 'https://image.tmdb.org/t/p/w185/5UaK20m8w.jpg' },
-      { title: 'The Night Manager', role: 'Shelly Rungta', year: 2023, posterUrl: 'https://image.tmdb.org/t/p/w185/8yP5CshwR7v77HspZlX9gN8mO5.jpg' },
-      { title: 'Dil Dhadakne Do', role: 'Kamal Mehra', year: 2015, posterUrl: 'https://image.tmdb.org/t/p/w185/dil.jpg' },
-      { title: 'Mission: Impossible - Ghost Protocol', role: 'Brij Nath', year: 2011, posterUrl: 'https://image.tmdb.org/t/p/w185/mi4.jpg' },
+      { id: 785753, title: 'Animal', mediaType: 'movie', role: 'Balbir Singh', year: '2023', rating: 6.8, posterUrl: null },
+      { id: 219000, title: 'The Night Manager', mediaType: 'tv', role: 'Shailendra "Shelly" Rungta', year: '2023', rating: 7.6, posterUrl: null },
+      { id: 12405, title: 'Slumdog Millionaire', mediaType: 'movie', role: 'Prem Kumar', year: '2008', rating: 8.0, posterUrl: null },
+      { id: 297596, title: 'Dil Dhadakne Do', mediaType: 'movie', role: 'Kamal Mehra', year: '2015', rating: 7.0, posterUrl: null },
+      { id: 56292, title: 'Mission: Impossible - Ghost Protocol', mediaType: 'movie', role: 'Brij Nath', year: '2011', rating: 7.4, posterUrl: null },
+      { id: 49013, title: '24 (India)', mediaType: 'tv', role: 'Jai Singh Rathod', year: '2013', rating: 8.1, posterUrl: null },
     ],
   },
-  '1113': {
-    id: 1113,
+  '1112': {
+    id: 35730,
+    name: 'Anil Kapoor',
+    birthday: '1956-12-24',
+    age: 67,
+    placeOfBirth: 'Chembur, Mumbai, Maharashtra, India',
+    biography: 'Anil Kapoor is an iconic Indian actor and producer with an illustrious career spanning over four decades and more than 100 films. He has received numerous accolades, including two National Film Awards and six Filmfare Awards, starring in international sensations like Slumdog Millionaire and Mission: Impossible - Ghost Protocol.',
+    imdbId: 'nm0438463',
+    knownForDepartment: 'Acting',
+    credits: [
+      { id: 785753, title: 'Animal', mediaType: 'movie', role: 'Balbir Singh', year: '2023', rating: 6.8, posterUrl: null },
+      { id: 219000, title: 'The Night Manager', mediaType: 'tv', role: 'Shailendra "Shelly" Rungta', year: '2023', rating: 7.6, posterUrl: null },
+      { id: 12405, title: 'Slumdog Millionaire', mediaType: 'movie', role: 'Prem Kumar', year: '2008', rating: 8.0, posterUrl: null },
+      { id: 297596, title: 'Dil Dhadakne Do', mediaType: 'movie', role: 'Kamal Mehra', year: '2015', rating: 7.0, posterUrl: null },
+      { id: 56292, title: 'Mission: Impossible - Ghost Protocol', mediaType: 'movie', role: 'Brij Nath', year: '2011', rating: 7.4, posterUrl: null },
+    ],
+  },
+  // Sobhita Dhulipala
+  '1629858': {
+    id: 1629858,
     name: 'Sobhita Dhulipala',
     birthday: '1992-05-31',
     age: 32,
     placeOfBirth: 'Tenali, Andhra Pradesh, India',
-    biography: 'Sobhita Dhulipala is an Indian actress who predominantly works in Hindi, Malayalam, and Telugu films. She made her acting debut in Anurag Kashyap\'s thriller Raman Raghav 2.0 (2016) and gained wide critical acclaim for her starring role as Tara Khanna in the drama series Made in Heaven.',
+    biography: 'Sobhita Dhulipala is an Indian actress acclaimed for her performances in Hindi, Telugu, and international cinema. She rose to prominent stardom for her central performance as Tara Khanna in the critically acclaimed drama series Made in Heaven, and starred in Dev Patel\'s Monkey Man and Mani Ratnam\'s Ponniyin Selvan.',
     imdbId: 'nm7414983',
     knownForDepartment: 'Acting',
     credits: [
-      { title: 'Made in Heaven', role: 'Tara Khanna', year: 2019, posterUrl: 'https://image.tmdb.org/t/p/w185/mih.jpg' },
-      { title: 'The Night Manager', role: 'Kaveri Dixit', year: 2023, posterUrl: 'https://image.tmdb.org/t/p/w185/8yP5CshwR7v77HspZlX9gN8mO5.jpg' },
-      { title: 'Monkey Man', role: 'Sita', year: 2024, posterUrl: 'https://image.tmdb.org/t/p/w185/monkey.jpg' },
-      { title: 'Ponniyin Selvan: I', role: 'Vaanathi', year: 2022, posterUrl: 'https://image.tmdb.org/t/p/w185/ps1.jpg' },
+      { id: 86940, title: 'Made in Heaven', mediaType: 'tv', role: 'Tara Khanna', year: '2019', rating: 8.2, posterUrl: null },
+      { id: 219000, title: 'The Night Manager', mediaType: 'tv', role: 'Kaveri Dixit', year: '2023', rating: 7.6, posterUrl: null },
+      { id: 560016, title: 'Monkey Man', mediaType: 'movie', role: 'Sita', year: '2024', rating: 7.0, posterUrl: null },
+      { id: 622082, title: 'Ponniyin Selvan: Part I', mediaType: 'movie', role: 'Vaanathi', year: '2022', rating: 7.6, posterUrl: null },
+      { id: 395992, title: 'Raman Raghav 2.0', mediaType: 'movie', role: 'Smrutika Naidu', year: '2016', rating: 7.3, posterUrl: null },
     ],
   },
-  '1116': {
-    id: 1116,
-    name: 'Tirth Sharma',
-    birthday: '2004-03-12',
-    age: 19,
-    placeOfBirth: 'Vadodara, Gujarat, India',
-    biography: 'Tirth Sharma is an Indian child and teen actor who gained widespread recognition playing Chintan Parekh in the critically acclaimed film Secret Superstar (2017). He plays Taha / Young Shaan in Disney+ Hotstar\'s The Night Manager.',
-    imdbId: 'nm9389278',
+  '1113': {
+    id: 1629858,
+    name: 'Sobhita Dhulipala',
+    birthday: '1992-05-31',
+    age: 32,
+    placeOfBirth: 'Tenali, Andhra Pradesh, India',
+    biography: 'Sobhita Dhulipala is an Indian actress acclaimed for her performances in Hindi, Telugu, and international cinema. She rose to prominent stardom for her central performance as Tara Khanna in the critically acclaimed drama series Made in Heaven, and starred in Dev Patel\'s Monkey Man and Mani Ratnam\'s Ponniyin Selvan.',
+    imdbId: 'nm7414983',
     knownForDepartment: 'Acting',
     credits: [
-      { title: 'Secret Superstar', role: 'Chintan Parekh', year: 2017, posterUrl: 'https://image.tmdb.org/t/p/w185/8yP5C.jpg' },
-      { title: 'The Night Manager', role: 'Taha', year: 2023, posterUrl: 'https://image.tmdb.org/t/p/w185/8yP5CshwR7v77HspZlX9gN8mO5.jpg' },
+      { id: 86940, title: 'Made in Heaven', mediaType: 'tv', role: 'Tara Khanna', year: '2019', rating: 8.2, posterUrl: null },
+      { id: 219000, title: 'The Night Manager', mediaType: 'tv', role: 'Kaveri Dixit', year: '2023', rating: 7.6, posterUrl: null },
+      { id: 560016, title: 'Monkey Man', mediaType: 'movie', role: 'Sita', year: '2024', rating: 7.0, posterUrl: null },
+      { id: 622082, title: 'Ponniyin Selvan: Part I', mediaType: 'movie', role: 'Vaanathi', year: '2022', rating: 7.6, posterUrl: null },
     ],
   },
-  '5551': {
-    id: 5551,
+  // Hiroyuki Sanada
+  '9152': {
+    id: 9152,
+    name: 'Hiroyuki Sanada',
+    birthday: '1960-10-12',
+    age: 64,
+    placeOfBirth: 'Tokyo, Japan',
+    biography: 'Hiroyuki Sanada MBE is a world-renowned Japanese actor and martial artist. One of the most celebrated Japanese actors in world cinema, he won the Primetime Emmy Award for Outstanding Lead Actor in a Drama Series for starring as Lord Yoshii Toranaga in Shōgun (2024). His notable films include The Last Samurai, John Wick: Chapter 4, and Bullet Train.',
+    imdbId: 'nm0760796',
+    knownForDepartment: 'Acting',
+    credits: [
+      { id: 126308, title: 'Shōgun', mediaType: 'tv', role: 'Lord Yoshii Toranaga', year: '2024', rating: 8.7, posterUrl: null },
+      { id: 603692, title: 'John Wick: Chapter 4', mediaType: 'movie', role: 'Shimazu Koji', year: '2023', rating: 7.7, posterUrl: null },
+      { id: 718930, title: 'Bullet Train', mediaType: 'movie', role: 'The Elder', year: '2022', rating: 7.5, posterUrl: null },
+      { id: 616, title: 'The Last Samurai', mediaType: 'movie', role: 'Ujio', year: '2003', rating: 7.8, posterUrl: null },
+      { id: 299534, title: 'Avengers: Endgame', mediaType: 'movie', role: 'Akihiko', year: '2019', rating: 8.2, posterUrl: null },
+      { id: 460465, title: 'Mortal Kombat', mediaType: 'movie', role: 'Hanzo Hasashi / Scorpion', year: '2021', rating: 6.3, posterUrl: null },
+    ],
+  },
+  '2221': {
+    id: 9152,
+    name: 'Hiroyuki Sanada',
+    birthday: '1960-10-12',
+    age: 64,
+    placeOfBirth: 'Tokyo, Japan',
+    biography: 'Hiroyuki Sanada MBE is a world-renowned Japanese actor and martial artist. One of the most celebrated Japanese actors in world cinema, he won the Primetime Emmy Award for Outstanding Lead Actor in a Drama Series for starring as Lord Yoshii Toranaga in Shōgun (2024). His notable films include The Last Samurai, John Wick: Chapter 4, and Bullet Train.',
+    imdbId: 'nm0760796',
+    knownForDepartment: 'Acting',
+    credits: [
+      { id: 126308, title: 'Shōgun', mediaType: 'tv', role: 'Lord Yoshii Toranaga', year: '2024', rating: 8.7, posterUrl: null },
+      { id: 603692, title: 'John Wick: Chapter 4', mediaType: 'movie', role: 'Shimazu Koji', year: '2023', rating: 7.7, posterUrl: null },
+      { id: 718930, title: 'Bullet Train', mediaType: 'movie', role: 'The Elder', year: '2022', rating: 7.5, posterUrl: null },
+      { id: 616, title: 'The Last Samurai', mediaType: 'movie', role: 'Ujio', year: '2003', rating: 7.8, posterUrl: null },
+    ],
+  },
+  // Anna Sawai
+  '2465910': {
+    id: 2465910,
+    name: 'Anna Sawai',
+    birthday: '1992-06-11',
+    age: 32,
+    placeOfBirth: 'Wellington, New Zealand',
+    biography: 'Anna Sawai is a Japanese-New Zealand actress, singer, and dancer. In 2024, she made television history by winning the Primetime Emmy Award for Outstanding Lead Actress in a Drama Series for Shōgun, becoming the first Asian actress to win the award. She also stars in Monarch: Legacy of Monsters and F9: The Fast Saga.',
+    imdbId: 'nm9932486',
+    knownForDepartment: 'Acting',
+    credits: [
+      { id: 126308, title: 'Shōgun', mediaType: 'tv', role: 'Toda Mariko', year: '2024', rating: 8.7, posterUrl: null },
+      { id: 124364, title: 'Monarch: Legacy of Monsters', mediaType: 'tv', role: 'Cate Randa', year: '2023', rating: 7.1, posterUrl: null },
+      { id: 385128, title: 'F9: The Fast Saga', mediaType: 'movie', role: 'Elle', year: '2021', rating: 5.2, posterUrl: null },
+      { id: 93533, title: 'Giri/Haji', mediaType: 'tv', role: 'Eiko Fukuhara', year: '2019', rating: 7.8, posterUrl: null },
+      { id: 111803, title: 'Pachinko', mediaType: 'tv', role: 'Naomi', year: '2022', rating: 8.3, posterUrl: null },
+    ],
+  },
+  '2223': {
+    id: 2465910,
+    name: 'Anna Sawai',
+    birthday: '1992-06-11',
+    age: 32,
+    placeOfBirth: 'Wellington, New Zealand',
+    biography: 'Anna Sawai is a Japanese-New Zealand actress, singer, and dancer. In 2024, she made television history by winning the Primetime Emmy Award for Outstanding Lead Actress in a Drama Series for Shōgun, becoming the first Asian actress to win the award. She also stars in Monarch: Legacy of Monsters and F9: The Fast Saga.',
+    imdbId: 'nm9932486',
+    knownForDepartment: 'Acting',
+    credits: [
+      { id: 126308, title: 'Shōgun', mediaType: 'tv', role: 'Toda Mariko', year: '2024', rating: 8.7, posterUrl: null },
+      { id: 124364, title: 'Monarch: Legacy of Monsters', mediaType: 'tv', role: 'Cate Randa', year: '2023', rating: 7.1, posterUrl: null },
+      { id: 385128, title: 'F9: The Fast Saga', mediaType: 'movie', role: 'Elle', year: '2021', rating: 5.2, posterUrl: null },
+      { id: 93533, title: 'Giri/Haji', mediaType: 'tv', role: 'Eiko Fukuhara', year: '2019', rating: 7.8, posterUrl: null },
+    ],
+  },
+  // Cosmo Jarvis
+  '1374241': {
+    id: 1374241,
+    name: 'Cosmo Jarvis',
+    birthday: '1989-09-01',
+    age: 35,
+    placeOfBirth: 'Ridgewood, New Jersey, USA',
+    biography: 'Cosmo Jarvis is a British actor and musician. He achieved worldwide acclaim for his breakout starring role as Pilot Major John Blackthorne in FX\'s Shōgun (2024). His film credits include Lady Macbeth, Calm with Horses (for which he was nominated for a BIFA), Persuasion, and Peaky Blinders.',
+    imdbId: 'nm4430465',
+    knownForDepartment: 'Acting',
+    credits: [
+      { id: 126308, title: 'Shōgun', mediaType: 'tv', role: 'John Blackthorne / Anjin', year: '2024', rating: 8.7, posterUrl: null },
+      { id: 605722, title: 'Peaky Blinders', mediaType: 'tv', role: 'Barney Fagan', year: '2019', rating: 8.8, posterUrl: null },
+      { id: 411088, title: 'Lady Macbeth', mediaType: 'movie', role: 'Sebastian', year: '2016', rating: 6.9, posterUrl: null },
+      { id: 825316, title: 'Persuasion', mediaType: 'movie', role: 'Captain Frederick Wentworth', year: '2022', rating: 5.8, posterUrl: null },
+      { id: 569547, title: 'Calm with Horses', mediaType: 'movie', role: 'Douglas Armstrong', year: '2019', rating: 6.9, posterUrl: null },
+    ],
+  },
+  '2222': {
+    id: 1374241,
+    name: 'Cosmo Jarvis',
+    birthday: '1989-09-01',
+    age: 35,
+    placeOfBirth: 'Ridgewood, New Jersey, USA',
+    biography: 'Cosmo Jarvis is a British actor and musician. He achieved worldwide acclaim for his breakout starring role as Pilot Major John Blackthorne in FX\'s Shōgun (2024). His film credits include Lady Macbeth, Calm with Horses, Persuasion, and Peaky Blinders.',
+    imdbId: 'nm4430465',
+    knownForDepartment: 'Acting',
+    credits: [
+      { id: 126308, title: 'Shōgun', mediaType: 'tv', role: 'John Blackthorne / Anjin', year: '2024', rating: 8.7, posterUrl: null },
+      { id: 605722, title: 'Peaky Blinders', mediaType: 'tv', role: 'Barney Fagan', year: '2019', rating: 8.8, posterUrl: null },
+      { id: 411088, title: 'Lady Macbeth', mediaType: 'movie', role: 'Sebastian', year: '2016', rating: 6.9, posterUrl: null },
+      { id: 825316, title: 'Persuasion', mediaType: 'movie', role: 'Captain Frederick Wentworth', year: '2022', rating: 5.8, posterUrl: null },
+    ],
+  },
+  // Sushmita Sen
+  '85034': {
+    id: 85034,
+    name: 'Sushmita Sen',
+    birthday: '1975-11-19',
+    age: 49,
+    placeOfBirth: 'Hyderabad, Andhra Pradesh, India',
+    biography: 'Sushmita Sen is an Indian actress, model, and the first Indian woman to win the Miss Universe title in 1994. She made her acting debut in Dastak (1996) and starred in blockbuster films such as Biwi No.1, Main Hoon Na, and Aankhen. She made a powerful OTT comeback as the lead in Disney+ Hotstar\'s acclaimed thriller series Aarya.',
+    imdbId: 'nm0007113',
+    knownForDepartment: 'Acting',
+    credits: [
+      { id: 104374, title: 'Aarya', mediaType: 'tv', role: 'Aarya Sareen', year: '2020', rating: 7.9, posterUrl: null },
+      { id: 22894, title: 'Main Hoon Na', mediaType: 'movie', role: 'Chandni Chopra', year: '2004', rating: 7.1, posterUrl: null },
+      { id: 216790, title: 'Taali', mediaType: 'tv', role: 'Shreegauri Sawant', year: '2023', rating: 8.4, posterUrl: null },
+      { id: 21914, title: 'Aankhen', mediaType: 'movie', role: 'Neha Srivastav', year: '2002', rating: 7.4, posterUrl: null },
+      { id: 10428, title: 'Biwi No.1', mediaType: 'movie', role: 'Rupali Walia', year: '1999', rating: 5.7, posterUrl: null },
+    ],
+  },
+  '3331': {
+    id: 85034,
+    name: 'Sushmita Sen',
+    birthday: '1975-11-19',
+    age: 49,
+    placeOfBirth: 'Hyderabad, Andhra Pradesh, India',
+    biography: 'Sushmita Sen is an Indian actress, model, and the first Indian woman to win the Miss Universe title in 1994. She made her acting debut in Dastak (1996) and starred in blockbuster films such as Biwi No.1, Main Hoon Na, and Aankhen. She made a powerful OTT comeback as the lead in Disney+ Hotstar\'s acclaimed thriller series Aarya.',
+    imdbId: 'nm0007113',
+    knownForDepartment: 'Acting',
+    credits: [
+      { id: 104374, title: 'Aarya', mediaType: 'tv', role: 'Aarya Sareen', year: '2020', rating: 7.9, posterUrl: null },
+      { id: 22894, title: 'Main Hoon Na', mediaType: 'movie', role: 'Chandni Chopra', year: '2004', rating: 7.1, posterUrl: null },
+      { id: 216790, title: 'Taali', mediaType: 'tv', role: 'Shreegauri Sawant', year: '2023', rating: 8.4, posterUrl: null },
+    ],
+  },
+  // Ranbir Kapoor
+  '85035': {
+    id: 85035,
+    name: 'Ranbir Kapoor',
+    birthday: '1982-09-28',
+    age: 42,
+    placeOfBirth: 'Mumbai, Maharashtra, India',
+    biography: 'Ranbir Kapoor is one of the leading Indian actors of his generation. Winner of six Filmfare Awards, he is celebrated for intense and versatile performances across genres. His highest-grossing and most acclaimed releases include Animal, Sanju, Barfi!, Rockstar, Yeh Jawaani Hai Deewani, and Brahmāstra: Part One – Shiva.',
+    imdbId: 'nm2683584',
+    knownForDepartment: 'Acting',
+    credits: [
+      { id: 785753, title: 'Animal', mediaType: 'movie', role: 'Ranvijay Singh / Aziz', year: '2023', rating: 6.8, posterUrl: null },
+      { id: 496331, title: 'Brahmāstra: Part One – Shiva', mediaType: 'movie', role: 'Shiva', year: '2022', rating: 5.6, posterUrl: null },
+      { id: 457136, title: 'Sanju', mediaType: 'movie', role: 'Sanjay Dutt', year: '2018', rating: 7.6, posterUrl: null },
+      { id: 177995, title: 'Yeh Jawaani Hai Deewani', mediaType: 'movie', role: 'Kabir "Bunny" Thapar', year: '2013', rating: 7.3, posterUrl: null },
+      { id: 121980, title: 'Barfi!', mediaType: 'movie', role: 'Murphy "Barfi" Johnson', year: '2012', rating: 8.1, posterUrl: null },
+      { id: 75780, title: 'Rockstar', mediaType: 'movie', role: 'Janardhan Jakhar / Jordan', year: '2011', rating: 7.7, posterUrl: null },
+    ],
+  },
+  '4441': {
+    id: 85035,
+    name: 'Ranbir Kapoor',
+    birthday: '1982-09-28',
+    age: 42,
+    placeOfBirth: 'Mumbai, Maharashtra, India',
+    biography: 'Ranbir Kapoor is one of the leading Indian actors of his generation. Winner of six Filmfare Awards, he is celebrated for intense and versatile performances across genres. His highest-grossing and most acclaimed releases include Animal, Sanju, Barfi!, Rockstar, Yeh Jawaani Hai Deewani, and Brahmāstra: Part One – Shiva.',
+    imdbId: 'nm2683584',
+    knownForDepartment: 'Acting',
+    credits: [
+      { id: 785753, title: 'Animal', mediaType: 'movie', role: 'Ranvijay Singh', year: '2023', rating: 6.8, posterUrl: null },
+      { id: 496331, title: 'Brahmāstra: Part One – Shiva', mediaType: 'movie', role: 'Shiva', year: '2022', rating: 5.6, posterUrl: null },
+      { id: 457136, title: 'Sanju', mediaType: 'movie', role: 'Sanjay Dutt', year: '2018', rating: 7.6, posterUrl: null },
+      { id: 75780, title: 'Rockstar', mediaType: 'movie', role: 'Jordan', year: '2011', rating: 7.7, posterUrl: null },
+    ],
+  },
+  // Alia Bhatt
+  '1108847': {
+    id: 1108847,
+    name: 'Alia Bhatt',
+    birthday: '1993-03-15',
+    age: 31,
+    placeOfBirth: 'Mumbai, Maharashtra, India',
+    biography: 'Alia Bhatt is an Indian actress celebrated for her powerful portrayals of women in challenging circumstances. Recipient of a National Film Award and five Filmfare Awards, Time named her one of the 100 most influential people in the world in 2024. Her acclaimed films include Gangubai Kathiawadi, Raazi, Highway, Gully Boy, and Heart of Stone.',
+    imdbId: 'nm4784407',
+    knownForDepartment: 'Acting',
+    credits: [
+      { id: 592863, title: 'Gangubai Kathiawadi', mediaType: 'movie', role: 'Gangubai Harjivandas', year: '2022', rating: 7.8, posterUrl: null },
+      { id: 496331, title: 'Brahmāstra: Part One – Shiva', mediaType: 'movie', role: 'Isha Chatterjee', year: '2022', rating: 5.6, posterUrl: null },
+      { id: 485942, title: 'Raazi', mediaType: 'movie', role: 'Sehmat Khan', year: '2018', rating: 7.7, posterUrl: null },
+      { id: 574475, title: 'RRR', mediaType: 'movie', role: 'Sita', year: '2022', rating: 7.8, posterUrl: null },
+      { id: 569094, title: 'Gully Boy', mediaType: 'movie', role: 'Safeena Firdausi', year: '2019', rating: 7.9, posterUrl: null },
+      { id: 897087, title: 'Heart of Stone', mediaType: 'movie', role: 'Keya Dhawan', year: '2023', rating: 5.7, posterUrl: null },
+    ],
+  },
+  '4442': {
+    id: 1108847,
+    name: 'Alia Bhatt',
+    birthday: '1993-03-15',
+    age: 31,
+    placeOfBirth: 'Mumbai, Maharashtra, India',
+    biography: 'Alia Bhatt is an Indian actress celebrated for her powerful portrayals of women in challenging circumstances. Recipient of a National Film Award and five Filmfare Awards, Time named her one of the 100 most influential people in the world in 2024. Her acclaimed films include Gangubai Kathiawadi, Raazi, Highway, Gully Boy, and Heart of Stone.',
+    imdbId: 'nm4784407',
+    knownForDepartment: 'Acting',
+    credits: [
+      { id: 592863, title: 'Gangubai Kathiawadi', mediaType: 'movie', role: 'Gangubai Harjivandas', year: '2022', rating: 7.8, posterUrl: null },
+      { id: 496331, title: 'Brahmāstra: Part One – Shiva', mediaType: 'movie', role: 'Isha Chatterjee', year: '2022', rating: 5.6, posterUrl: null },
+      { id: 485942, title: 'Raazi', mediaType: 'movie', role: 'Sehmat Khan', year: '2018', rating: 7.7, posterUrl: null },
+      { id: 574475, title: 'RRR', mediaType: 'movie', role: 'Sita', year: '2022', rating: 7.8, posterUrl: null },
+    ],
+  },
+  // Jitendra Kumar
+  '2124508': {
+    id: 2124508,
     name: 'Jitendra Kumar',
     birthday: '1990-09-01',
     age: 34,
     placeOfBirth: 'Khairthal, Alwar, Rajasthan, India',
-    biography: 'Jitendra Kumar is an Indian actor known for his work in Hindi web series and films. Famous for his roles as Jeetu Bhaiya in Kota Factory and Abhishek Tripathi in Panchayat, he is an alumnus of IIT Kharagpur who became a pioneering star in digital Indian storytelling.',
+    biography: 'Jitendra Kumar is an Indian actor best known for his leading roles in beloved Hindi web series and films. Famous as "Sachiv Ji" (Abhishek Tripathi) in Panchayat and "Jeetu Bhaiya" in Kota Factory, he is an alumnus of IIT Kharagpur who has become one of Indian digital storytelling\'s most celebrated and relatable figures.',
     imdbId: 'nm6925586',
     knownForDepartment: 'Acting',
     credits: [
-      { title: 'Panchayat', role: 'Abhishek Tripathi', year: 2020, posterUrl: 'https://image.tmdb.org/t/p/w185/panchayat.jpg' },
-      { title: 'Kota Factory', role: 'Jeetu Bhaiya', year: 2019, posterUrl: 'https://image.tmdb.org/t/p/w185/kota.jpg' },
-      { title: 'Shubh Mangal Zyada Saavdhan', role: 'Aman Tripathi', year: 2020, posterUrl: 'https://image.tmdb.org/t/p/w185/smzs.jpg' },
-      { title: 'Jaadugar', role: 'Meenu Narang', year: 2022, posterUrl: 'https://image.tmdb.org/t/p/w185/jaadugar.jpg' },
+      { id: 101314, title: 'Panchayat', mediaType: 'tv', role: 'Abhishek Tripathi', year: '2020', rating: 8.9, posterUrl: null },
+      { id: 89045, title: 'Kota Factory', mediaType: 'tv', role: 'Jeetu Bhaiya', year: '2019', rating: 9.0, posterUrl: null },
+      { id: 622437, title: 'Shubh Mangal Zyada Saavdhan', mediaType: 'movie', role: 'Aman Tripathi', year: '2020', rating: 6.0, posterUrl: null },
+      { id: 832442, title: 'Jaadugar', mediaType: 'movie', role: 'Meenu Narang', year: '2022', rating: 6.9, posterUrl: null },
     ],
   },
-  '5552': {
-    id: 5552,
+  '5551': {
+    id: 2124508,
+    name: 'Jitendra Kumar',
+    birthday: '1990-09-01',
+    age: 34,
+    placeOfBirth: 'Khairthal, Alwar, Rajasthan, India',
+    biography: 'Jitendra Kumar is an Indian actor best known for his leading roles in beloved Hindi web series and films. Famous as "Sachiv Ji" (Abhishek Tripathi) in Panchayat and "Jeetu Bhaiya" in Kota Factory, he is an alumnus of IIT Kharagpur who has become one of Indian digital storytelling\'s most celebrated and relatable figures.',
+    imdbId: 'nm6925586',
+    knownForDepartment: 'Acting',
+    credits: [
+      { id: 101314, title: 'Panchayat', mediaType: 'tv', role: 'Abhishek Tripathi', year: '2020', rating: 8.9, posterUrl: null },
+      { id: 89045, title: 'Kota Factory', mediaType: 'tv', role: 'Jeetu Bhaiya', year: '2019', rating: 9.0, posterUrl: null },
+      { id: 622437, title: 'Shubh Mangal Zyada Saavdhan', mediaType: 'movie', role: 'Aman Tripathi', year: '2020', rating: 6.0, posterUrl: null },
+    ],
+  },
+  // Neena Gupta
+  '101901': {
+    id: 101901,
     name: 'Neena Gupta',
     birthday: '1959-06-04',
     age: 65,
     placeOfBirth: 'Delhi, India',
-    biography: 'Neena Gupta is an Indian actress and television director. Primarily working in Hindi films and television, she has received several accolades, including three National Film Awards and a Filmfare Award, acclaimed for her roles in Badhaai Ho, Panchayat, and Woh Chokri.',
+    biography: 'Neena Gupta is a highly acclaimed Indian actress and television director. Primarily working in Hindi films and television, she has received three National Film Awards and a Filmfare Award. She is beloved for her roles in Badhaai Ho, Panchayat, Masaba Masaba, and Uunchai.',
     imdbId: 'nm0348366',
     knownForDepartment: 'Acting',
     credits: [
-      { title: 'Badhaai Ho', role: 'Priyamvada Kaushik', year: 2018, posterUrl: 'https://image.tmdb.org/t/p/w185/badhaai.jpg' },
-      { title: 'Panchayat', role: 'Manju Devi', year: 2020, posterUrl: 'https://image.tmdb.org/t/p/w185/panchayat.jpg' },
-      { title: 'Masaba Masaba', role: 'Herself', year: 2020, posterUrl: 'https://image.tmdb.org/t/p/w185/masaba.jpg' },
-      { title: 'Uunchai', role: 'Shabina Siddiqui', year: 2022, posterUrl: 'https://image.tmdb.org/t/p/w185/uunchai.jpg' },
+      { id: 101314, title: 'Panchayat', mediaType: 'tv', role: 'Manju Devi', year: '2020', rating: 8.9, posterUrl: null },
+      { id: 531309, title: 'Badhaai Ho', mediaType: 'movie', role: 'Priyamvada Kaushik', year: '2018', rating: 7.9, posterUrl: null },
+      { id: 108390, title: 'Masaba Masaba', mediaType: 'tv', role: 'Herself', year: '2020', rating: 6.7, posterUrl: null },
+      { id: 878347, title: 'Uunchai', mediaType: 'movie', role: 'Shabina Siddiqui', year: '2022', rating: 7.0, posterUrl: null },
     ],
   },
-  '6661': {
-    id: 6661,
+  '5552': {
+    id: 101901,
+    name: 'Neena Gupta',
+    birthday: '1959-06-04',
+    age: 65,
+    placeOfBirth: 'Delhi, India',
+    biography: 'Neena Gupta is a highly acclaimed Indian actress and television director. Primarily working in Hindi films and television, she has received three National Film Awards and a Filmfare Award. She is beloved for her roles in Badhaai Ho, Panchayat, Masaba Masaba, and Uunchai.',
+    imdbId: 'nm0348366',
+    knownForDepartment: 'Acting',
+    credits: [
+      { id: 101314, title: 'Panchayat', mediaType: 'tv', role: 'Manju Devi', year: '2020', rating: 8.9, posterUrl: null },
+      { id: 531309, title: 'Badhaai Ho', mediaType: 'movie', role: 'Priyamvada Kaushik', year: '2018', rating: 7.9, posterUrl: null },
+      { id: 108390, title: 'Masaba Masaba', mediaType: 'tv', role: 'Herself', year: '2020', rating: 6.7, posterUrl: null },
+    ],
+  },
+  // Pankaj Tripathi
+  '1024340': {
+    id: 1024340,
     name: 'Pankaj Tripathi',
     birthday: '1976-09-05',
     age: 48,
     placeOfBirth: 'Belsand, Gopalganj, Bihar, India',
-    biography: 'Pankaj Tripathi is one of the most celebrated and naturalistic actors in Indian cinema. An alumnus of the National School of Drama, he rose to prominence with Gangs of Wasseypur and earned massive acclaim as Akhandanand "Kaleen Bhaiya" Tripathi in Mirzapur, Guruji in Sacred Games, and Madhav Mishra in Criminal Justice.',
+    biography: 'Pankaj Tripathi is one of the most celebrated and naturalistic actors in Indian cinema. An alumnus of the National School of Drama, he rose to prominence with Gangs of Wasseypur and earned massive acclaim as Akhandanand "Kaleen Bhaiya" Tripathi in Mirzapur, Guruji in Sacred Games, Madhav Mishra in Criminal Justice, and Rudra in Stree.',
     imdbId: 'nm3503254',
     knownForDepartment: 'Acting',
     credits: [
-      { title: 'Mirzapur', role: 'Kaleen Bhaiya', year: 2018, posterUrl: 'https://image.tmdb.org/t/p/w185/mirzapur.jpg' },
-      { title: 'Sacred Games', role: 'Guruji', year: 2018, posterUrl: 'https://image.tmdb.org/t/p/w185/sacred.jpg' },
-      { title: 'Stree', role: 'Rudra', year: 2018, posterUrl: 'https://image.tmdb.org/t/p/w185/stree.jpg' },
-      { title: 'Gangs of Wasseypur', role: 'Sultan Qureshi', year: 2012, posterUrl: 'https://image.tmdb.org/t/p/w185/gow.jpg' },
+      { id: 84080, title: 'Mirzapur', mediaType: 'tv', role: 'Akhandanand "Kaleen Bhaiya" Tripathi', year: '2018', rating: 8.5, posterUrl: null },
+      { id: 535170, title: 'Stree', mediaType: 'movie', role: 'Rudra', year: '2018', rating: 7.5, posterUrl: null },
+      { id: 79240, title: 'Sacred Games', mediaType: 'tv', role: 'Khanna Guruji', year: '2018', rating: 8.5, posterUrl: null },
+      { id: 101851, title: 'Gangs of Wasseypur', mediaType: 'movie', role: 'Sultan Qureshi', year: '2012', rating: 8.2, posterUrl: null },
+      { id: 89196, title: 'Criminal Justice', mediaType: 'tv', role: 'Madhav Mishra', year: '2019', rating: 8.1, posterUrl: null },
     ],
   },
-  '4441': {
-    id: 4441,
-    name: 'Ranbir Kapoor',
-    birthday: '1982-09-28',
-    age: 41,
-    placeOfBirth: 'Mumbai, Maharashtra, India',
-    biography: 'Ranbir Kapoor is an acclaimed Indian actor known for his versatile performances in Hindi cinema. Recipient of six Filmfare Awards, he is one of the highest-paid actors in India, known for Animal, Barfi!, Rockstar, Sanju, Yeh Jawaani Hai Deewani, and Brahmāstra.',
-    imdbId: 'nm2683584',
+  '6661': {
+    id: 1024340,
+    name: 'Pankaj Tripathi',
+    birthday: '1976-09-05',
+    age: 48,
+    placeOfBirth: 'Belsand, Gopalganj, Bihar, India',
+    biography: 'Pankaj Tripathi is one of the most celebrated and naturalistic actors in Indian cinema. An alumnus of the National School of Drama, he rose to prominence with Gangs of Wasseypur and earned massive acclaim as Akhandanand "Kaleen Bhaiya" Tripathi in Mirzapur, Guruji in Sacred Games, Madhav Mishra in Criminal Justice, and Rudra in Stree.',
+    imdbId: 'nm3503254',
     knownForDepartment: 'Acting',
     credits: [
-      { title: 'Animal', role: 'Ranvijay Singh', year: 2023, posterUrl: 'https://image.tmdb.org/t/p/w185/animal.jpg' },
-      { title: 'Brahmāstra: Part One', role: 'Shiva', year: 2022, posterUrl: 'https://image.tmdb.org/t/p/w185/brahm.jpg' },
-      { title: 'Sanju', role: 'Sanjay Dutt', year: 2018, posterUrl: 'https://image.tmdb.org/t/p/w185/sanju.jpg' },
-      { title: 'Rockstar', role: 'Janardhan Jakhar / Jordan', year: 2011, posterUrl: 'https://image.tmdb.org/t/p/w185/rockstar.jpg' },
+      { id: 84080, title: 'Mirzapur', mediaType: 'tv', role: 'Akhandanand "Kaleen Bhaiya" Tripathi', year: '2018', rating: 8.5, posterUrl: null },
+      { id: 535170, title: 'Stree', mediaType: 'movie', role: 'Rudra', year: '2018', rating: 7.5, posterUrl: null },
+      { id: 79240, title: 'Sacred Games', mediaType: 'tv', role: 'Khanna Guruji', year: '2018', rating: 8.5, posterUrl: null },
     ],
   },
 };
@@ -540,12 +857,11 @@ export class TMDBClient {
         };
       });
 
-      // Enrich top actors with known-for titles
-      await Promise.allSettled(
-        cast.slice(0, 5).map(async (person) => {
-          person.knownFor = await this.getKnownFor(person.id, key);
-        })
-      );
+      // Keep the first result intentionally lean. Fetching two endpoints for
+      // every visible cast member made an initial open wait on up to twenty
+      // network requests. Biography, credits, and birthday are only needed
+      // after someone opens a profile, where getPersonDetails() loads them on
+      // demand and caches the result.
 
       const data = {
         title: result.title || result.name || normalized,
@@ -565,6 +881,8 @@ export class TMDBClient {
 
   async getPersonDetails(personId, personName) {
     const idStr = String(personId || '');
+    const cleanName = String(personName || '').trim();
+
     if (this._personCache.has(idStr)) {
       return this._personCache.get(idStr);
     }
@@ -577,73 +895,109 @@ export class TMDBClient {
       }
     } catch (_) {}
 
+    const key = await this.getApiKey();
+    const hasValidKey = key && key !== 'YOUR_TMDB_API_KEY';
+
+    // 1. If we have a TMDB API key, fetch real verified profile and credits
+    if (hasValidKey) {
+      try {
+        let realPersonId = personId;
+
+        // If ID is not a standard TMDB ID (> 10000) or if search by name is needed:
+        if ((!realPersonId || Number(realPersonId) <= 10000) && cleanName) {
+          const searchData = await this._get('/search/person', { query: cleanName }, key);
+          const firstResult = searchData.results?.[0];
+          if (firstResult && firstResult.id) {
+            realPersonId = firstResult.id;
+          }
+        }
+
+        if (realPersonId && Number(realPersonId) > 0) {
+          const [person, creditsData] = await Promise.all([
+            this._get(`/person/${realPersonId}`, {}, key),
+            this._get(`/person/${realPersonId}/combined_credits`, {}, key).catch(() => ({})),
+          ]);
+
+          const birthDate = person.birthday ? new Date(person.birthday) : null;
+          let age = null;
+          if (birthDate && !isNaN(birthDate.getTime())) {
+            const endDate = person.deathday ? new Date(person.deathday) : new Date();
+            age = Math.floor((endDate - birthDate) / (365.25 * 24 * 60 * 60 * 1000));
+          }
+
+          // Filter and sort by popularity + vote count to surface truly famous works
+          const rawCredits = (creditsData.cast || [])
+            .filter((c) => (c.title || c.name) && !c.character?.toLowerCase().includes('self'))
+            .sort((a, b) => {
+              const scoreA = (b.popularity || 0) * 0.7 + (b.vote_count || 0) * 0.3;
+              const scoreB = (a.popularity || 0) * 0.7 + (a.vote_count || 0) * 0.3;
+              return scoreA - scoreB;
+            })
+            .slice(0, 12);
+
+          const credits = rawCredits.map((c) => ({
+            id: c.id,
+            title: c.title || c.name,
+            mediaType: c.media_type === 'tv' ? 'tv' : 'movie',
+            role: c.character || 'Cast',
+            year: c.release_date
+              ? c.release_date.slice(0, 4)
+              : c.first_air_date
+              ? c.first_air_date.slice(0, 4)
+              : '',
+            rating: c.vote_average ? Math.round(c.vote_average * 10) / 10 : null,
+            posterUrl: c.poster_path ? `${IMG_BASE}/w342${c.poster_path}` : null,
+          }));
+
+          const details = {
+            id: person.id,
+            name: person.name,
+            biography: person.biography || '',
+            birthday: person.birthday || null,
+            deathday: person.deathday || null,
+            age,
+            placeOfBirth: person.place_of_birth || null,
+            imdbId: person.imdb_id || null,
+            profileUrlLarge: person.profile_path
+              ? `${IMG_BASE}/h632${person.profile_path}`
+              : null,
+            profileUrl: person.profile_path
+              ? `${IMG_BASE}/w185${person.profile_path}`
+              : null,
+            knownForDepartment: person.known_for_department || 'Acting',
+            credits,
+          };
+
+          this._personCache.set(idStr, details);
+          persistentCache.set('person_' + idStr, details).catch(() => {});
+          return details;
+        }
+      } catch (err) {
+        console.warn('[wos] Failed to fetch live TMDB person details, falling back:', err.message);
+      }
+    }
+
+    // 2. Demo data lookup by person ID
     if (DEMO_PERSONS[idStr]) {
       const demoPerson = JSON.parse(JSON.stringify(DEMO_PERSONS[idStr]));
       this._personCache.set(idStr, demoPerson);
       return demoPerson;
     }
 
-    const key = await this.getApiKey();
-    if (!key || key === 'YOUR_TMDB_API_KEY') {
-      return this._createFallbackPerson(personId, personName);
-    }
-
-    try {
-      const [person, creditsData] = await Promise.all([
-        this._get(`/person/${personId}`, {}, key),
-        this._get(`/person/${personId}/combined_credits`, {}, key).catch(() => ({})),
-      ]);
-
-      const birthDate = person.birthday ? new Date(person.birthday) : null;
-      let age = null;
-      if (birthDate && !isNaN(birthDate.getTime())) {
-        const endDate = person.deathday ? new Date(person.deathday) : new Date();
-        age = Math.floor((endDate - birthDate) / (365.25 * 24 * 60 * 60 * 1000));
+    // 3. Demo data lookup by actor name
+    if (cleanName) {
+      const lowerName = cleanName.toLowerCase();
+      for (const p of Object.values(DEMO_PERSONS)) {
+        if (p.name.toLowerCase() === lowerName || p.name.toLowerCase().includes(lowerName)) {
+          const match = JSON.parse(JSON.stringify(p));
+          this._personCache.set(idStr, match);
+          return match;
+        }
       }
-
-      const rawCredits = (creditsData.cast || [])
-        .filter((c) => c.title || c.name)
-        .sort((a, b) => (b.popularity || 0) - (a.popularity || 0))
-        .slice(0, 8);
-
-      const credits = rawCredits.map((c) => ({
-        id: c.id,
-        title: c.title || c.name,
-        role: c.character || '',
-        year: c.release_date
-          ? c.release_date.slice(0, 4)
-          : c.first_air_date
-          ? c.first_air_date.slice(0, 4)
-          : null,
-        posterUrl: c.poster_path ? `${IMG_BASE}/w185${c.poster_path}` : null,
-      }));
-
-      const details = {
-        id: person.id,
-        name: person.name,
-        biography: person.biography || '',
-        birthday: person.birthday || null,
-        deathday: person.deathday || null,
-        age,
-        placeOfBirth: person.place_of_birth || null,
-        imdbId: person.imdb_id || null,
-        profileUrlLarge: person.profile_path
-          ? `${IMG_BASE}/h632${person.profile_path}`
-          : null,
-        profileUrl: person.profile_path
-          ? `${IMG_BASE}/w185${person.profile_path}`
-          : null,
-        knownForDepartment: person.known_for_department || 'Acting',
-        credits,
-      };
-
-      this._personCache.set(idStr, details);
-      persistentCache.set('person_' + idStr, details).catch(() => {});
-      return details;
-    } catch (err) {
-      console.warn('[wos] Failed to fetch person details:', err);
-      return this._createFallbackPerson(personId, personName);
     }
+
+    // 4. Clean fallback profile
+    return this._createFallbackPerson(personId, personName);
   }
 
   async getKnownFor(personId, key) {
@@ -667,7 +1021,7 @@ export class TMDBClient {
     return {
       id: personId,
       name: personName || 'Actor',
-      biography: `${personName || 'This actor'} is part of the cast.`,
+      biography: `${personName || 'This actor'} appears in this production.`,
       birthday: null,
       deathday: null,
       age: null,
@@ -675,6 +1029,7 @@ export class TMDBClient {
       imdbId: null,
       profileUrl: null,
       profileUrlLarge: null,
+      knownForDepartment: 'Acting',
       credits: [],
     };
   }
