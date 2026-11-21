@@ -318,6 +318,23 @@ async function runPipeline(tab) {
 
 // ─── Content Script Injection ────────────────────────────────────────────────
 
+// Automatically re-inject into all open web tabs whenever extension is installed, updated, or reloaded
+chrome.runtime.onInstalled.addListener(async (details) => {
+  console.log(`[wos] Extension installed or reloaded: ${details?.reason}`);
+  try {
+    const tabs = await chrome.tabs.query({ url: ['http://*/*', 'https://*/*'] });
+    for (const tab of tabs) {
+      if (!tab.id) continue;
+      chrome.scripting.executeScript({
+        target: { tabId: tab.id },
+        files: ['content.js'],
+      }).catch(() => {});
+    }
+  } catch (err) {
+    console.warn('[wos] Auto-reinject on reload failed:', err);
+  }
+});
+
 async function ensureContentScript(tabId) {
   try {
     const res = await chrome.tabs.sendMessage(tabId, { type: MSG.PING });

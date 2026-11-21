@@ -97,7 +97,7 @@ export class WOSOverlay {
   }
 
   unmount() {
-    try { this.host?.hidePopover?.(); } catch (_) {}
+    try { this.host?.hidePopover?.(); } catch (_) { }
     this._stopNowPlayingPolling();
     if (this._fullscreenHandler) {
       window.removeEventListener('fullscreenchange', this._fullscreenHandler);
@@ -125,7 +125,7 @@ export class WOSOverlay {
     this.panel.inert = false;
     this.panel.setAttribute('aria-hidden', 'false');
     this.panel.classList.add('wos-visible');
-    try { this.host.showPopover?.(); } catch (_) {}
+    try { this.host.showPopover?.(); } catch (_) { }
     this.state = 'loading';
     this._renderLoading();
     this._startNowPlayingPolling();
@@ -136,7 +136,7 @@ export class WOSOverlay {
     if (!this.panel) return;
     const wasVisible = this.isOpen();
     this.panel.classList.remove('wos-visible');
-    try { this.host.hidePopover?.(); } catch (_) {}
+    try { this.host.hidePopover?.(); } catch (_) { }
     this.panel.setAttribute('aria-hidden', 'true');
     this.panel.inert = true;
     this.state = 'hidden';
@@ -260,6 +260,9 @@ export class WOSOverlay {
       this._toggleSearchBar();
     });
 
+    titleWrap.append(this.titleText, this.searchToggleBtn);
+    titleWrap.addEventListener('click', () => this._toggleSearchBar());
+
     const closeBtn = document.createElement('button');
     closeBtn.type = 'button';
     closeBtn.className = 'wos-close-btn';
@@ -272,8 +275,6 @@ export class WOSOverlay {
       chrome.runtime.sendMessage({ type: MSG.HIDE_OVERLAY });
     });
 
-    titleWrap.append(this.titleText, this.searchToggleBtn);
-    titleWrap.addEventListener('click', () => this._toggleSearchBar());
     header.append(titleWrap, closeBtn);
 
     // Inline Search Bar (hidden by default)
@@ -826,8 +827,8 @@ export class WOSOverlay {
     const validTmdbId = details?.id && Number(details.id) > 10000
       ? details.id
       : person.id && Number(person.id) > 10000
-      ? person.id
-      : null;
+        ? person.id
+        : null;
 
     const tmdbLink = document.createElement('a');
     tmdbLink.className = 'wos-detail-link wos-tmdb-link';
@@ -984,6 +985,7 @@ export class WOSOverlay {
         }
         this._renderCurrentView();
       } else {
+        btn.innerHTML = `<span class="wos-music-icon">♫</span><span>No song found</span>`;
         const errorMsg = response?.error && response.error.includes('toolbar')
           ? 'Click toolbar icon'
           : response?.error || 'No song found';
@@ -994,237 +996,237 @@ export class WOSOverlay {
           btn.disabled = false;
           btn.title = '';
           btn.innerHTML = `<span class="wos-music-icon">♫</span><span>What song is this?</span>`;
-        }, 3500);
+        }, 3000);
       }
     } catch (_) {
-      btn.innerHTML = `<span class="wos-music-icon">♫</span><span>Couldn't identify</span>`;
-      setTimeout(() => {
-        btn._wosIdentifying = false;
-        btn.disabled = false;
-        btn.innerHTML = `<span class="wos-music-icon">♫</span><span>What song is this?</span>`;
-      }, 3000);
-    }
+    btn.innerHTML = `<span class="wos-music-icon">♫</span><span>Couldn't identify</span>`;
+    setTimeout(() => {
+      btn._wosIdentifying = false;
+      btn.disabled = false;
+      btn.innerHTML = `<span class="wos-music-icon">♫</span><span>What song is this?</span>`;
+    }, 3000);
   }
+}
 
-  // ─── Manual Search / Title Identification ─────────────────────────────────
+// ─── Manual Search / Title Identification ─────────────────────────────────
 
-  _renderManualSearchCard() {
-    this.content.innerHTML = '';
-    const card = document.createElement('div');
-    card.className = 'wos-search-prompt-card';
+_renderManualSearchCard() {
+  this.content.innerHTML = '';
+  const card = document.createElement('div');
+  card.className = 'wos-search-prompt-card';
 
-    card.innerHTML = `
+  card.innerHTML = `
       <div class="wos-prompt-title">Identify Movie or Show</div>
       <p class="wos-prompt-sub">Search to load cast & detect on-screen actors:</p>
     `;
 
-    const inputRow = document.createElement('div');
-    inputRow.className = 'wos-prompt-input-row';
+  const inputRow = document.createElement('div');
+  inputRow.className = 'wos-prompt-input-row';
 
-    const input = document.createElement('input');
-    input.className = 'wos-search-input';
-    input.type = 'search';
-    input.placeholder = 'e.g. Oppenheimer, Panchayat, Inception…';
-    input.addEventListener('keydown', (e) => {
-      if (e.key === 'Enter') {
-        const val = input.value.trim();
-        if (val) this._handleSearchSubmit(val);
-      }
-    });
-
-    const submitBtn = document.createElement('button');
-    submitBtn.type = 'button';
-    submitBtn.className = 'wos-search-submit';
-    submitBtn.textContent = 'Find';
-    submitBtn.addEventListener('click', () => {
+  const input = document.createElement('input');
+  input.className = 'wos-search-input';
+  input.type = 'search';
+  input.placeholder = 'e.g. Oppenheimer, Panchayat, Inception…';
+  input.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') {
       const val = input.value.trim();
       if (val) this._handleSearchSubmit(val);
+    }
+  });
+
+  const submitBtn = document.createElement('button');
+  submitBtn.type = 'button';
+  submitBtn.className = 'wos-search-submit';
+  submitBtn.textContent = 'Find';
+  submitBtn.addEventListener('click', () => {
+    const val = input.value.trim();
+    if (val) this._handleSearchSubmit(val);
+  });
+
+  inputRow.append(input, submitBtn);
+  card.appendChild(inputRow);
+
+  // Popular suggestions pills
+  const suggestions = this._popularSuggestions && this._popularSuggestions.length > 0
+    ? this._popularSuggestions
+    : ['Oppenheimer', 'Inception', 'The Night Manager', 'Panchayat', 'Stranger Things', 'Shōgun'];
+
+  const pillsWrap = document.createElement('div');
+  pillsWrap.className = 'wos-pills-wrap';
+
+  suggestions.forEach((title) => {
+    const pill = document.createElement('button');
+    pill.type = 'button';
+    pill.className = 'wos-pill';
+    pill.textContent = title;
+    pill.addEventListener('click', () => {
+      input.value = title;
+      this._handleSearchSubmit(title);
     });
+    pillsWrap.appendChild(pill);
+  });
 
-    inputRow.append(input, submitBtn);
-    card.appendChild(inputRow);
+  card.appendChild(pillsWrap);
+  this.content.appendChild(card);
+  setTimeout(() => input.focus(), 60);
+}
 
-    // Popular suggestions pills
-    const suggestions = this._popularSuggestions && this._popularSuggestions.length > 0
-      ? this._popularSuggestions
-      : ['Oppenheimer', 'Inception', 'The Night Manager', 'Panchayat', 'Stranger Things', 'Shōgun'];
+_handleSearchSubmit(titleParam) {
+  const query = (typeof titleParam === 'string' ? titleParam : this.searchInput?.value || '').trim();
+  if (!query) return;
 
-    const pillsWrap = document.createElement('div');
-    pillsWrap.className = 'wos-pills-wrap';
+  this._needsManualSearch = false;
+  this._toggleSearchBar(false);
+  this.setLoading(query);
 
-    suggestions.forEach((title) => {
-      const pill = document.createElement('button');
-      pill.type = 'button';
-      pill.className = 'wos-pill';
-      pill.textContent = title;
-      pill.addEventListener('click', () => {
-        input.value = title;
-        this._handleSearchSubmit(title);
-      });
-      pillsWrap.appendChild(pill);
-    });
-
-    card.appendChild(pillsWrap);
-    this.content.appendChild(card);
-    setTimeout(() => input.focus(), 60);
-  }
-
-  _handleSearchSubmit(titleParam) {
-    const query = (typeof titleParam === 'string' ? titleParam : this.searchInput?.value || '').trim();
-    if (!query) return;
-
-    this._needsManualSearch = false;
-    this._toggleSearchBar(false);
-    this.setLoading(query);
-
-    chrome.runtime.sendMessage(
-      { type: MSG.SEARCH_TITLE, title: query },
-      (res) => {
-        if (res?.ok && res.data) {
-          this.setResults({
-            title: res.data.title,
-            titleKey: res.data.titleKey,
-            matches: res.data.matches,
-            fullCast: res.data.fullCast,
-            needsApiKey: res.data.needsApiKey,
-          });
-        } else {
-          this.setError(this._friendlyError(res?.error || `No matches found for "${query}".`));
-        }
+  chrome.runtime.sendMessage(
+    { type: MSG.SEARCH_TITLE, title: query },
+    (res) => {
+      if (res?.ok && res.data) {
+        this.setResults({
+          title: res.data.title,
+          matches: res.data.matches,
+          fullCast: res.data.fullCast,
+          needsApiKey: res.data.needsApiKey,
+        });
+        requestAnimationFrame(() => this.onRescan?.());
+      } else {
+        this.setError(this._friendlyError(res?.error || `No matches found for "${query}".`));
       }
-    );
-  }
+    }
+  );
+}
 
-  // ─── Helpers & Placeholders ───────────────────────────────────────────────
+// ─── Helpers & Placeholders ───────────────────────────────────────────────
 
-  _renderLoading() {
-    this.content.innerHTML = '';
-    this.content?.setAttribute('aria-busy', 'true');
-    for (let i = 0; i < 3; i++) {
-      const skel = document.createElement('div');
-      skel.className = 'wos-skeleton';
-      skel.innerHTML = `
+_renderLoading() {
+  this.content.innerHTML = '';
+  this.content?.setAttribute('aria-busy', 'true');
+  for (let i = 0; i < 3; i++) {
+    const skel = document.createElement('div');
+    skel.className = 'wos-skeleton';
+    skel.innerHTML = `
         <div class="wos-skeleton-photo"></div>
         <div class="wos-skeleton-info">
           <div class="wos-skeleton-name"></div>
           <div class="wos-skeleton-char"></div>
         </div>
       `;
-      this.content.appendChild(skel);
-    }
+    this.content.appendChild(skel);
   }
+}
 
-  _renderEmptyOnScreen() {
-    this.content.innerHTML = '';
-    const empty = document.createElement('div');
-    empty.className = 'wos-empty';
-    empty.innerHTML = `
+_renderEmptyOnScreen() {
+  this.content.innerHTML = '';
+  const empty = document.createElement('div');
+  empty.className = 'wos-empty';
+  empty.innerHTML = `
       <div class="wos-empty-title">No Faces in Current Shot</div>
       <p class="wos-empty-sub">Showing scene leads or view all cast members:</p>
     `;
 
-    if (this._fullCast.length > 0) {
-      const fullCastBtn = document.createElement('button');
-      fullCastBtn.type = 'button';
-      fullCastBtn.className = 'wos-fullcast-link';
-      fullCastBtn.style.marginTop = '12px';
-      fullCastBtn.innerHTML = `<span>Full Cast (${this._fullCast.length})</span> <span class="wos-arrow">→</span>`;
-      fullCastBtn.addEventListener('click', () => this._switchView('fullcast'));
-      empty.appendChild(fullCastBtn);
-    }
-
-    this.content.appendChild(empty);
+  if (this._fullCast.length > 0) {
+    const fullCastBtn = document.createElement('button');
+    fullCastBtn.type = 'button';
+    fullCastBtn.className = 'wos-fullcast-link';
+    fullCastBtn.style.marginTop = '12px';
+    fullCastBtn.innerHTML = `<span>Full Cast (${this._fullCast.length})</span> <span class="wos-arrow">→</span>`;
+    fullCastBtn.addEventListener('click', () => this._switchView('fullcast'));
+    empty.appendChild(fullCastBtn);
   }
 
-  _renderEmpty() {
-    this.content.innerHTML = '';
-    const empty = document.createElement('div');
-    empty.className = 'wos-empty';
-    empty.innerHTML = `
+  this.content.appendChild(empty);
+}
+
+_renderEmpty() {
+  this.content.innerHTML = '';
+  const empty = document.createElement('div');
+  empty.className = 'wos-empty';
+  empty.innerHTML = `
       <div class="wos-empty-title">No Cast Found</div>
       <p class="wos-empty-sub">Search for a title using the search icon above.</p>
     `;
-    this.content.appendChild(empty);
-  }
+  this.content.appendChild(empty);
+}
 
-  _renderError(message) {
-    this.content.innerHTML = '';
-    const error = document.createElement('div');
-    error.className = 'wos-empty';
-    error.innerHTML = `
+_renderError(message) {
+  this.content.innerHTML = '';
+  const error = document.createElement('div');
+  error.className = 'wos-empty';
+  error.innerHTML = `
       <div class="wos-empty-title">Could Not Load Cast</div>
       <p class="wos-empty-sub">${this._escapeHtml(message || 'Try searching manually above.')}</p>
     `;
-    const searchBtn = document.createElement('button');
-    searchBtn.type = 'button';
-    searchBtn.className = 'wos-pill';
-    searchBtn.style.marginTop = '12px';
-    searchBtn.textContent = 'Search another title';
-    searchBtn.addEventListener('click', () => this._renderManualSearchCard());
-    error.appendChild(searchBtn);
-    this.content.appendChild(error);
-  }
+  const searchBtn = document.createElement('button');
+  searchBtn.type = 'button';
+  searchBtn.className = 'wos-pill';
+  searchBtn.style.marginTop = '12px';
+  searchBtn.textContent = 'Search another title';
+  searchBtn.addEventListener('click', () => this._renderManualSearchCard());
+  error.appendChild(searchBtn);
+  this.content.appendChild(error);
+}
 
-  _createPhotoPlaceholder(name) {
-    const el = document.createElement('div');
-    el.className = 'wos-photo-placeholder';
-    el.textContent = (name || '?')[0].toUpperCase();
-    return el;
-  }
+_createPhotoPlaceholder(name) {
+  const el = document.createElement('div');
+  el.className = 'wos-photo-placeholder';
+  el.textContent = (name || '?')[0].toUpperCase();
+  return el;
+}
 
-  _normalizeTitleKey(title) {
-    return String(title || '').toLowerCase().replace(/[^a-z0-9]+/g, '-');
-  }
+_normalizeTitleKey(title) {
+  return String(title || '').toLowerCase().replace(/[^a-z0-9]+/g, '-');
+}
 
-  _friendlyError(message) {
-    const text = String(message || '');
-    if (/TMDB HTTP 401|unauthori[sz]ed|api key/i.test(text)) {
-      return 'TMDB API token needed. Open Settings to configure.';
-    }
-    if (/HTTP 429|rate limit/i.test(text)) {
-      return 'Rate limit reached. Please wait a moment.';
-    }
-    return text || 'Something went wrong.';
+_friendlyError(message) {
+  const text = String(message || '');
+  if (/TMDB HTTP 401|unauthori[sz]ed|api key/i.test(text)) {
+    return 'TMDB API token needed. Open Settings to configure.';
   }
+  if (/HTTP 429|rate limit/i.test(text)) {
+    return 'Rate limit reached. Please wait a moment.';
+  }
+  return text || 'Something went wrong.';
+}
 
-  _formatDate(isoDate) {
-    if (!isoDate) return '';
-    try {
-      const [yearStr, monthStr, dayStr] = isoDate.split('-');
-      const year = Number(yearStr);
-      const month = Number(monthStr);
-      const day = Number(dayStr);
-      if (!year || !month || !day) return isoDate;
-      const months = [
-        'January', 'February', 'March', 'April', 'May', 'June',
-        'July', 'August', 'September', 'October', 'November', 'December'
-      ];
-      const monthName = months[month - 1];
-      if (!monthName) return isoDate;
-      return `${monthName} ${day}, ${year}`;
-    } catch (_) {
-      return isoDate;
-    }
+_formatDate(isoDate) {
+  if (!isoDate) return '';
+  try {
+    const [yearStr, monthStr, dayStr] = isoDate.split('-');
+    const year = Number(yearStr);
+    const month = Number(monthStr);
+    const day = Number(dayStr);
+    if (!year || !month || !day) return isoDate;
+    const months = [
+      'January', 'February', 'March', 'April', 'May', 'June',
+      'July', 'August', 'September', 'October', 'November', 'December'
+    ];
+    const monthName = months[month - 1];
+    if (!monthName) return isoDate;
+    return `${monthName} ${day}, ${year}`;
+  } catch (_) {
+    return isoDate;
   }
+}
 
-  _calculateAge(birthday, deathday) {
-    if (!birthday) return null;
-    try {
-      const birthDate = new Date(birthday);
-      if (isNaN(birthDate.getTime())) return null;
-      const endDate = deathday ? new Date(deathday) : new Date();
-      return Math.floor((endDate - birthDate) / (365.25 * 24 * 60 * 60 * 1000));
-    } catch (_) {
-      return null;
-    }
+_calculateAge(birthday, deathday) {
+  if (!birthday) return null;
+  try {
+    const birthDate = new Date(birthday);
+    if (isNaN(birthDate.getTime())) return null;
+    const endDate = deathday ? new Date(deathday) : new Date();
+    return Math.floor((endDate - birthDate) / (365.25 * 24 * 60 * 60 * 1000));
+  } catch (_) {
+    return null;
   }
+}
 
-  _escapeHtml(str) {
-    return String(str ?? '')
-      .replace(/&/g, '&amp;')
-      .replace(/</g, '&lt;')
-      .replace(/>/g, '&gt;')
-      .replace(/"/g, '&quot;')
-      .replace(/'/g, '&#39;');
-  }
+_escapeHtml(str) {
+  return String(str ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
 }

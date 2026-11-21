@@ -124,6 +124,24 @@ async function build() {
     await Promise.all(entries.map((entry) => esbuild.build({ ...common, ...entry })));
     console.log('\x1b[32m[wos]\x1b[0m build complete → dist/');
   }
+
+  // Also sync built files to root directory so that loading either root or dist/ in Chrome works flawlessly!
+  const rootSyncFiles = [
+    'content.js',
+    'service-worker.js',
+    'offscreen.js',
+    'options.js',
+    'offscreen.html',
+    'options.html',
+    'ort-wasm-simd-threaded.mjs',
+    'ort-wasm-simd-threaded.wasm',
+  ];
+  for (const f of rootSyncFiles) {
+    const src = path.join(DIST, f);
+    if (fs.existsSync(src)) {
+      fs.copyFileSync(src, path.join(ROOT, f));
+    }
+  }
 }
 
 build().catch((err) => {

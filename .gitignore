@@ -8,6 +8,14 @@ models/
 dist/models/
 dist/*.mjs
 dist/*.wasm
+/content.js
+/service-worker.js
+/offscreen.js
+/options.js
+/offscreen.html
+/options.html
+/ort-wasm-simd-threaded.mjs
+/ort-wasm-simd-threaded.wasm
 
 # OS / editor / logs
 .DS_Store

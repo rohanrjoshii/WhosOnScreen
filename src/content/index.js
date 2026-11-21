@@ -5,9 +5,17 @@ import { WOSFaceEngine } from './face-engine.js';
 import { detectTitle } from './title-detectors/registry.js';
 import { getActiveVideoInfo, getActivePlayerElement, detectSeasonAndEpisode, resetSubtitleHistory } from './video-tracker.js';
 
-if (!window.__wosInjected) {
-  window.__wosInjected = true;
+// Clean up any previously mounted instance on extension reload / re-injection
+if (typeof window.__wosCleanup === 'function') {
+  try {
+    window.__wosCleanup();
+  } catch (_) {}
+}
+document.querySelectorAll('wos-overlay, wos-floating-trigger').forEach((el) => {
+  try { el.remove(); } catch (_) {}
+});
 
+(() => {
   const overlay = new WOSOverlay();
   overlay.mount();
 
@@ -161,34 +169,31 @@ if (!window.__wosInjected) {
   );
 
   // Global Capture-Phase Keyboard Shortcuts (Alt+W / Option+W / Cmd+Shift+W)
-  window.addEventListener(
-    'keydown',
-    (e) => {
-      // 1. Escape closes the overlay only while focus is inside it; the host
-      // page keeps its normal Escape behavior when focus is elsewhere.
-      if (e.key === 'Escape' && overlay.isOpen() && overlay.shadow?.activeElement) {
-        e.preventDefault();
-        hideOverlay();
-        return;
-      }
+  const keydownHandler = (e) => {
+    // 1. Escape closes the overlay only while focus is inside it; the host
+    // page keeps its normal Escape behavior when focus is elsewhere.
+    if (e.key === 'Escape' && overlay.isOpen() && overlay.shadow?.activeElement) {
+      e.preventDefault();
+      hideOverlay();
+      return;
+    }
 
-      // 2. Alt + W (Windows/Linux & Mac ⌥W) or ⇧⌘W on Mac.
-      // Ctrl+Shift+W is intentionally excluded: it closes the Chrome window
-      // on Windows/Linux and cannot be safely intercepted by a content script.
-      const isW = e.code === 'KeyW' || (e.key && e.key.toLowerCase() === 'w');
-      const isAltW = e.altKey && isW && !e.ctrlKey && !e.metaKey;
-      const isShiftW = e.metaKey && e.shiftKey && isW;
+    // 2. Alt + W (Windows/Linux & Mac ⌥W) or ⇧⌘W on Mac.
+    // Ctrl+Shift+W is intentionally excluded: it closes the Chrome window
+    // on Windows/Linux and cannot be safely intercepted by a content script.
+    const isW = e.code === 'KeyW' || (e.key && e.key.toLowerCase() === 'w');
+    const isAltW = e.altKey && isW && !e.ctrlKey && !e.metaKey;
+    const isShiftW = e.metaKey && e.shiftKey && isW;
 
-      if (isAltW || isShiftW) {
-        e.preventDefault();
-        e.stopPropagation();
-        toggleOverlay();
-      }
-    },
-    true
-  );
+    if (isAltW || isShiftW) {
+      e.preventDefault();
+      e.stopPropagation();
+      toggleOverlay();
+    }
+  };
+  window.addEventListener('keydown', keydownHandler, true);
 
-  chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
+  const messageListener = (message, sender, sendResponse) => {
     switch (message.type) {
       case MSG.PING:
         sendResponse({ ok: true });
@@ -314,12 +319,14 @@ if (!window.__wosInjected) {
         break;
     }
     return true;
-  });
+  };
+
+  chrome.runtime.onMessage.addListener(messageListener);
 
   // Dynamic scene sync runs at a deliberately modest cadence. It keeps the
   // answer fresh without competing with video playback for every second.
   let isSceneScanning = false;
-  setInterval(async () => {
+  const syncInterval = setInterval(async () => {
     if (document.visibilityState !== 'visible' || !overlay.isOpen() || overlay.currentView !== 'onscreen' || isSceneScanning) return;
     const playerEl = getActivePlayerElement();
     if (!playerEl || (playerEl.tagName === 'VIDEO' && playerEl.paused) || !overlay._fullCast || overlay._fullCast.length === 0) return;
@@ -360,6 +367,18 @@ if (!window.__wosInjected) {
     } finally {
       isSceneScanning = false;
     }
-  }, 3000);
-}
+  }, 2000);
+
+  window.__wosCleanup = () => {
+    clearInterval(syncInterval);
+    stopSceneScan();
+    try { overlay.unmount(); } catch (_) {}
+    try { floatingTrigger.unmount(); } catch (_) {}
+    document.querySelectorAll('wos-overlay, wos-floating-trigger').forEach((el) => {
+      try { el.remove(); } catch (_) {}
+    });
+    window.removeEventListener('keydown', keydownHandler, true);
+    chrome.runtime.onMessage.removeListener(messageListener);
+  };
+})();
 
