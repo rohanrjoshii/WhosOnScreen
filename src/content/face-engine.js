@@ -123,6 +123,7 @@ export class WOSFaceEngine {
         const dpr = window.devicePixelRatio || 1;
 
         if (rect.width > 50 && rect.height > 50) {
+          const exclude = this.overlayBounds?.();
           const res = await chrome.runtime.sendMessage({
             type: MSG.CAPTURE_VISIBLE_VIDEO,
             rect: {
@@ -135,7 +136,7 @@ export class WOSFaceEngine {
           });
 
           if (res?.ok && res.dataUrl) {
-            hasUsableFrame = await this._drawTabCrop(res.dataUrl, rect, dpr, w, h);
+            hasUsableFrame = await this._drawTabCrop(res.dataUrl, rect, dpr, w, h, exclude);
           }
         }
       } catch (tabErr) {
@@ -254,7 +255,7 @@ export class WOSFaceEngine {
   /**
    * Crop a full-page dataURL screenshot to the bounding rectangle of the video element.
    */
-  async _drawTabCrop(dataUrl, rect, dpr, targetW, targetH) {
+  async _drawTabCrop(dataUrl, rect, dpr, targetW, targetH, exclude) {
     return new Promise((resolve) => {
       const img = new Image();
       img.onload = () => {
@@ -272,6 +273,16 @@ export class WOSFaceEngine {
           }
 
           this._ctx.drawImage(img, sx, sy, sw, sh, 0, 0, targetW, targetH);
+          // Never run inference on our own actor thumbnails in a tab capture.
+          if (exclude) {
+            this._ctx.fillStyle = '#000';
+            this._ctx.fillRect(
+              ((exclude.left - 4) * dpr - sx) * targetW / sw,
+              ((exclude.top - 4) * dpr - sy) * targetH / sh,
+              (exclude.width + 8) * dpr * targetW / sw,
+              (exclude.height + 8) * dpr * targetH / sh
+            );
+          }
           resolve(!this._isFrameBlack(this._ctx, targetW, targetH));
         } catch (e) {
           console.warn('[wos:face-engine] Failed to crop screenshot dataUrl:', e);

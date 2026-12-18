@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "WhosOnScreen",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "minimum_chrome_version": "120",
   "description": "Instantly identify actors on screen while watching movies and TV shows.",
   "permissions": [
@@ -16,6 +16,12 @@
     "<all_urls>"
   ],
   "content_scripts": [
+    {
+      "matches": ["http://*/*", "https://*/*"],
+      "js": ["embed.js"],
+      "all_frames": true,
+      "run_at": "document_idle"
+    },
     {
       "matches": ["<all_urls>"],
       "js": ["content.js"],

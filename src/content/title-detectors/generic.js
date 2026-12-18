@@ -122,8 +122,8 @@ export const genericDetector = {
       const hostBase = host.split('.')[0];
       if (hostBase && hostBase.length > 2) {
         title = title
-          .replace(new RegExp(`\\s*[-–|:]?\\s*(?:on\\s+)?(?:${host}|${hostBase})\\b.*$`, 'i'))
-          .replace(new RegExp(`\\s+on\\s+${hostBase}\\b.*$`, 'i'));
+          .replace(new RegExp(`\\s*[-–|:]?\\s*(?:on\\s+)?(?:${host}|${hostBase})\\b.*$`, 'i'), '')
+          .replace(new RegExp(`\\s+on\\s+${hostBase}\\b.*$`, 'i'), '');
       }
     } catch (_) {}
 
@@ -133,7 +133,7 @@ export const genericDetector = {
     // Strip known streaming/pirate site suffixes
     title = title
       .replace(/\s*[-–|:]\s*(?:on\s+)?(?:Cinejoy|123movies|Gomovies|Fmovies|Soap2day|Bflix|Lookmovie|Sflix|Filmyzilla|Moviesda|Vegamovies|Katmoviehd|Todaypk).*$/i, '')
-      .replace(/\s+on\s+[A-Za-z0-9\-\.]+(?:\.(?:pk|to|is|ru|cx|com|net|org|cc|gd))?\s*$/i, '');
+      .replace(/\s+on\s+[\w.-]+\.[a-z]{2,}\s*$/i, '');
 
     // Strip resolution, quality, codec tags & audio dubs
     title = title
@@ -152,7 +152,6 @@ export const genericDetector = {
       title = rawTitle;
     }
 
-    console.log(`[wos:generic] Raw: "${rawTitle}" → Cleaned: "${title}" (year: ${year || 'none'}, type: ${type || 'unknown'})`);
 
     const isMusicHost = /(^|\.)((music\.youtube\.com)|(open\.spotify\.com)|(music\.apple\.com)|(soundcloud\.com)|(tidal\.com)|(deezer\.com))$/i.test(
       window.location.hostname

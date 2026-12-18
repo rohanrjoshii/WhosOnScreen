@@ -140,6 +140,59 @@ async function main() {
   assert(overlay.back() && overlay.currentView === 'onscreen');
   assert.strictEqual(overlay.back(), false);
 
+  const { parseTitle } = await loadModule('src/shared/title.js');
+  const { detectTitle } = await loadModule('src/content/title-detectors/registry.js');
+  global.window = { location: { hostname: 'player.example', pathname: '/watch/123' } };
+  document.title = 'Video player';
+  player.isConnected = true;
+  player.paused = false;
+  let label = '';
+  document.querySelector = selector => selector.includes('[data-testid="player-title"]') && label
+    ? { textContent: label } : null;
+  assert.strictEqual(detectTitle(), null, 'ignore generic player labels');
+  label = 'Marvel’s The Avengers';
+  const movie = detectTitle();
+  assert.strictEqual(movie.title, 'The Avengers');
+  assert.strictEqual(movie.year, 2012);
+  assert.strictEqual(movie.type, 'movie');
+  window.location.hostname = 'www.hotstar.com';
+  assert.strictEqual(detectTitle().title, 'The Avengers');
+  label = '';
+  document.title = "Watch Marvel's The Avengers Full Movie Online on JioHotstar";
+  assert.strictEqual(detectTitle().title, 'The Avengers');
+  assert.strictEqual(parseTitle('The Bear S03:E02 – Next').episode, 2);
+  assert.strictEqual(parseTitle('The.Bear.S03E02.1080p.mkv').title, 'The Bear');
+  assert.strictEqual(parseTitle('Netflix'), null);
+  const catalog = new TMDBClient();
+  catalog.getApiKey = async () => 'mock';
+  let endpoint;
+  catalog._get = async path => {
+    endpoint = path;
+    return { cast: [{ id: 3223, name: 'Robert Downey Jr.', character: 'Tony Stark', profile_path: '/face.jpg' }] };
+  };
+  const resolved = await catalog.getCastForTitle("Marvel's The Avengers");
+  assert.strictEqual(endpoint, '/movie/24428/credits');
+  assert.strictEqual(resolved.cast[0].id, 3223);
+  const storedFetch = global.fetch;
+  global.fetch = async url => ({
+    ok: true, json: async () => url.includes('/search/') ?
+      { titles: [{ id: 'tt12345', type: 'TV_SERIES', primaryTitle: 'The Bear', startYear: 2022 }] } :
+      { credits: [{ name: { id: 'nm0000123', displayName: 'Mock Actor',
+        primaryImage: { url: 'https://m.media-amazon.com/images/M/mock.jpg' } }, category: 'actor', characters: ['Chef'] }] },
+  });
+  const keyless = new TMDBClient();
+  const fallback = await keyless.getCastForTitle('The Bear');
+  assert.strictEqual(fallback.cast[0].id, -123);
+  assert.strictEqual(fallback.cast[0].character, 'Chef');
+  assert.strictEqual(fallback.type, 'tv');
+  global.fetch = async () => { throw Error('Offline'); };
+  await catalog.clearPersistentCache();
+  const offline = await keyless.getCastForTitle('Marvel’s The Avengers');
+  assert(offline.cast.length >= 3 && offline.cast.every(actor => !actor.matchLabel));
+  global.fetch = storedFetch;
+  if (process.env.GITHUB_ACTIONS === 'true' || process.env.WOS_BROWSER_TEST === '1') {
+    await require('./playback-test.js')();
+  }
   console.log('[wos] Matcher, cache, player, capture, recognition and overlay tests passed.');
 }
 

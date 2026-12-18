@@ -1,3 +1,4 @@
+import { observePlayback } from './playback.js';
 import { MSG } from '../shared/messages.js';
 import { WOSOverlay } from './overlay.js';
 import { WOSFloatingTrigger } from './floating-trigger.js';
@@ -20,12 +21,16 @@ document.querySelectorAll('wos-overlay, wos-floating-trigger').forEach((el) => {
   overlay.mount();
 
   const faceEngine = new WOSFaceEngine();
+  faceEngine.overlayBounds = () => overlay.isOpen() ? overlay.panel.getBoundingClientRect() : null;
   let lastDetectedTitle = null;
 
   // Floating trigger button attached to video player
   const floatingTrigger = new WOSFloatingTrigger(() => toggleOverlay());
   floatingTrigger.mount();
-  overlay.onHide = () => floatingTrigger.setOverlayOpen(false);
+  overlay.onHide = () => {
+    playback.dismiss();
+    floatingTrigger.setOverlayOpen(false);
+  };
 
   const stopSubtitles = trackSubtitles();
   let scanning = false;
@@ -39,6 +44,14 @@ document.querySelectorAll('wos-overlay, wos-floating-trigger').forEach((el) => {
   // supersede stale work, while periodic ticks never interrupt a slow scan.
   overlay.onRescan = async (force = false, live = false) => {
     if (!canScan() || (live && scanning)) return;
+    if (force && overlay._indexFailed) {
+      overlay._indexFailed = false;
+      overlay.setIndexingStatus(false);
+      chrome.runtime.sendMessage({ type: MSG.PREWARM, titleInfo: {
+        ...gatherTitleContext(), title: overlay._title, season: overlay._season, episode: overlay._episode,
+      } }).catch(() => overlay.setIndexingStatus(true));
+      return;
+    }
     if (scanning) {
       queued = { force: force || !!queued?.force };
       revision++;
@@ -73,8 +86,7 @@ document.querySelectorAll('wos-overlay, wos-floating-trigger').forEach((el) => {
     }
   };
 
-  function gatherTitleContext() {
-    const titleInfo = detectTitle() || {};
+  function gatherTitleContext(titleInfo = detectTitle() || {}) {
     const detectedTitleKey = titleInfo.title || null;
     if (detectedTitleKey && detectedTitleKey !== lastDetectedTitle) {
       resetSubtitleHistory();
@@ -89,26 +101,22 @@ document.querySelectorAll('wos-overlay, wos-floating-trigger').forEach((el) => {
       year: titleInfo.year || null,
       platform: titleInfo.platform || null,
       isNonMovieContent: !!titleInfo.isNonMovieContent,
-      season: seInfo.season || null,
-      episode: seInfo.episode || null,
+      season: titleInfo.season || seInfo.season || null,
+      episode: titleInfo.episode || seInfo.episode || null,
       videoInfo,
     };
   }
 
-  // Silently pre-warm cast + ONNX embeddings in background before user opens overlay
-  let lastPrewarmKey = '';
-  const schedulePrewarm = () => {
-    try {
-      if (document.hidden || !getActivePlayerElement()) return;
-      const ctx = gatherTitleContext();
-      if (!ctx.title || ctx.isNonMovieContent) return;
-      const key = `${ctx.title}|${ctx.season || ''}|${ctx.episode || ''}`;
-      if (key === lastPrewarmKey) return;
-      lastPrewarmKey = key;
-      chrome.runtime.sendMessage({ type: MSG.PREWARM, titleInfo: ctx }).catch(() => {});
-    } catch (_) {}
+  const playback = observePlayback(overlay, (info, playbackKey) => chrome.runtime.sendMessage({
+    type: MSG.REQUEST_IDENTIFY,
+    titleInfo: { ...gatherTitleContext(info), playbackKey },
+  }));
+  overlay.onManualTitle = () => playback.manual();
+  overlay.onRetry = () => {
+    overlay.setLoading('Checking player…');
+    chrome.runtime.sendMessage({ type: MSG.REQUEST_IDENTIFY, titleInfo: gatherTitleContext() })
+      .catch(() => overlay.setError('Reload this tab to reconnect WhosOnScreen.'));
   };
-  const prewarmTimer = setTimeout(schedulePrewarm, 750);
 
   function showOverlay() {
     overlay.show();
@@ -174,6 +182,7 @@ document.querySelectorAll('wos-overlay, wos-floating-trigger').forEach((el) => {
   const pauseHandler = async (e) => {
     if (e.target && e.target.tagName === 'VIDEO') {
       if (overlay.isOpen() && overlay.currentView === 'onscreen' && overlay._fullCast?.length > 0) {
+        if (overlay.panel.classList.contains('wos-mini')) overlay.panel.classList.remove('wos-mini');
         overlay.onRescan?.(false);
         return;
       }
@@ -239,8 +248,25 @@ document.querySelectorAll('wos-overlay, wos-floating-trigger').forEach((el) => {
         sendResponse({ ok: true });
         break;
 
+      case MSG.EMBED_PLAYBACK:
+        playback.embed(message.origin, message.playing);
+        sendResponse({ ok: true });
+        break;
+
       case MSG.UPDATE_RESULTS:
-        if (!overlay.isOpen() || overlay.state !== 'loading' ||
+        if (message.playbackKey) {
+          if (message.generation !== overlay._generation || !playback.accept(message.playbackKey)) {
+            sendResponse({ ok: true, ignored: true });
+            break;
+          }
+          if (!overlay.isOpen()) {
+            overlay.show(false);
+            floatingTrigger.setOverlayOpen(true);
+          } else {
+            overlay.setLoading(message.title);
+          }
+          indexedKey = null;
+        } else if (!overlay.isOpen() || overlay.state !== 'loading' ||
             (message.generation != null && message.generation !== overlay._generation)) {
           sendResponse({ ok: true, ignored: true });
           break;
@@ -277,7 +303,10 @@ document.querySelectorAll('wos-overlay, wos-floating-trigger').forEach((el) => {
           break;
         }
         indexedKey = message.indexed > 0 ? message.titleKey : null;
-        if (!message.partial) overlay.setIndexingStatus(true);
+        if (!message.partial) {
+          overlay._indexFailed = !indexedKey;
+          overlay.setIndexingStatus(true);
+        }
         if (indexedKey) overlay.onRescan(true);
         sendResponse({ ok: true });
         break;
@@ -297,7 +326,7 @@ document.querySelectorAll('wos-overlay, wos-floating-trigger').forEach((el) => {
 
   window.__wosCleanup = () => {
     stopSubtitles();
-    clearTimeout(prewarmTimer);
+    playback.stop();
     clearTimeout(seekDebounceTimer);
     clearInterval(timeSyncInterval);
     clearInterval(syncInterval);

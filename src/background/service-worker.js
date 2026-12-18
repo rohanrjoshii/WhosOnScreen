@@ -204,6 +204,7 @@ async function runPipeline(tab, preloadedTitleInfo = null) {
   const detectedTitle = titleResponse?.title || null;
   const isNonMovie = !!titleResponse?.isNonMovieContent;
   let castData = null;
+  let lookupError = null;
 
   // Prime offscreen WASM + ONNX models concurrently with TMDB metadata lookup
   if (detectedTitle && !isNonMovie) {
@@ -219,7 +220,7 @@ async function runPipeline(tab, preloadedTitleInfo = null) {
         titleResponse?.episode
       );
     } catch (err) {
-      console.warn('[wos] TMDB fetch failed:', err);
+      lookupError = err.message;
     }
   }
 
@@ -228,11 +229,13 @@ async function runPipeline(tab, preloadedTitleInfo = null) {
   // Fallback for non-movie YouTube content, unknown sites, local files, or unidentified titles:
   // Instead of guessing an obscure movie, prompt with clean universal search & suggestions
   if (!detectedTitle || isNonMovie || fullCast.length === 0) {
+    if (titleResponse?.playbackKey) return;
     await setState(tab.id, 'displaying');
     await chrome.tabs.sendMessage(tab.id, {
       type: MSG.UPDATE_RESULTS,
       generation: titleResponse?.generation,
       needsManualSearch: true,
+      lookupError,
       needsApiKey: await tmdb.needsApiKey(),
       isNonMovieContent: isNonMovie,
       detectedTitle: detectedTitle || null,
@@ -280,9 +283,9 @@ async function runPipeline(tab, preloadedTitleInfo = null) {
   }
 
   // 6. Update overlay with results (default view is on-screen)
-  await setState(tab.id, 'displaying');
-  await chrome.tabs.sendMessage(tab.id, {
+  const accepted = await chrome.tabs.sendMessage(tab.id, {
     type: MSG.UPDATE_RESULTS,
+    playbackKey: titleResponse?.playbackKey,
     generation: titleResponse?.generation,
     matches: onScreenActors,
     mode: sceneMode,
@@ -299,6 +302,8 @@ async function runPipeline(tab, preloadedTitleInfo = null) {
     videoInfo: titleResponse?.videoInfo || null,
     onnxReady: false,
   });
+  if (accepted?.ignored || !accepted?.ok) return;
+  await setState(tab.id, 'displaying');
   // A warm gallery can notify immediately. Deliver the title key first.
   triggerCastIndexing(titleKey, fullCast, tab.id);
 }
@@ -341,6 +346,13 @@ async function ensureContentScript(tabId) {
 // ─── Runtime Message Handlers ────────────────────────────────────────────────
 
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
+  if (message.type === MSG.EMBED_PLAYBACK && sender.tab?.id && sender.frameId > 0) {
+    chrome.tabs.sendMessage(sender.tab.id, {
+      type: MSG.EMBED_PLAYBACK, origin: sender.origin, playing: !!message.playing,
+    }, { frameId: 0 }).catch(() => {});
+    sendResponse({ ok: true });
+    return;
+  }
   if (message.type === MSG.OPEN_SETTINGS) {
     chrome.runtime.openOptionsPage().then(() => sendResponse({ ok: true }), () => sendResponse({ ok: false }));
     return true;
@@ -394,10 +406,14 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     // delivered. This prevents MV3 suspension from leaving a tab in loading.
     (async () => {
       try {
-        await setState(tabId, 'capturing');
+        if (!message.titleInfo?.playbackKey) await setState(tabId, 'capturing');
         await runPipeline({ id: tabId, url: sender.tab.url }, message.titleInfo || null);
         sendResponse({ ok: true });
       } catch (err) {
+        if (message.titleInfo?.playbackKey) {
+          sendResponse({ ok: false });
+          return;
+        }
         console.error('[wos] request-identify error:', err);
         try {
           await chrome.tabs.sendMessage(tabId, {

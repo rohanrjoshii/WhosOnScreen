@@ -1,6 +1,7 @@
 import { MSG } from '../shared/messages.js';
 
 const tmdbInput = document.getElementById('tmdb-key');
+const autoPlayInput = document.getElementById('auto-play');
 const autoPauseInput = document.getElementById('auto-pause');
 const status = document.getElementById('status');
 const saveButton = document.getElementById('save');
@@ -12,8 +13,9 @@ function showStatus(message, isError = false) {
 }
 
 async function loadSettings() {
-  const values = await chrome.storage.local.get(['tmdbApiKey', 'wosAutoPause']);
+  const values = await chrome.storage.local.get(['tmdbApiKey', 'wosAutoPause', 'wosAutoPlay']);
   tmdbInput.value = values.tmdbApiKey || '';
+  autoPlayInput.checked = values.wosAutoPlay !== false;
   autoPauseInput.checked = !!values.wosAutoPause;
 }
 
@@ -22,6 +24,7 @@ async function saveSettings() {
   try {
     await chrome.storage.local.set({
       tmdbApiKey: tmdbInput.value.trim(),
+      wosAutoPlay: autoPlayInput.checked,
       wosAutoPause: autoPauseInput.checked,
     });
     showStatus('Settings saved.');

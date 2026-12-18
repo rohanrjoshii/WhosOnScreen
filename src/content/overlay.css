@@ -1,22 +1,22 @@
 :host {
-  --accent: #c0b3ff;
+  --accent: #85ddff;
   --line: #ffffff18;
-  --muted: #adaebd;
+  --muted: #b3c3d2;
   color-scheme: dark;
 }
 *, *::before, *::after { box-sizing: border-box; }
 [hidden] { display: none !important; }
 .wos-panel {
   position: fixed;
-  inset: 18px auto auto 18px;
-  width: min(366px, 100vw - 36px);
+  inset: 18px 18px auto auto;
+  width: min(390px, 100vw - 36px);
   max-height: min(730px, 100dvh - 36px);
   display: none;
   flex-direction: column;
   overflow: hidden;
   border: 1px solid #ffffff24;
-  border-radius: 21px;
-  background: linear-gradient(150deg, #28253c, transparent 200px), #15151eee;
+  border-radius: 18px;
+  background: radial-gradient(ellipse at 0 0, #20445788, transparent 64%), linear-gradient(155deg, #111d2af7, #0a0e16f5);
   box-shadow: 0 20px 65px #0008, 0 2px 10px #0005;
   color-scheme: dark;
   color: #fafaff;
@@ -75,7 +75,7 @@ nav { border-bottom: 1px solid var(--line); padding: 0 14px 0 18px; gap: 20px; }
 nav .wos-icon-btn { margin-left: auto; }
 .wos-content {
   min-height: 0;
-  padding: 10px 10px 12px;
+  padding: 10px 12px 14px;
   overflow: auto;
   scrollbar-width: thin;
   scrollbar-color: #ffffff30 transparent;
@@ -160,12 +160,60 @@ input::placeholder { color: #aaa8bb; }
 .wos-skeleton-photo, .wos-skeleton-name, .wos-skeleton-char { background: #ffffff13; }
 .wos-skeleton-name, .wos-skeleton-char { width: 65%; height: 13px; border-radius: 4px; }
 .wos-skeleton-char { width: 45%; height: 11px; margin-top: 8px; }
+/* The scene rail has space for up to three portraits. The cast list keeps
+   its denser vertical rows so keyboard filtering stays predictable. */
+.wos-heading { position: relative; margin-bottom: 5px; }
+.wos-heading::after {
+  content: ""; position: absolute; bottom: 0; height: 2px; inset-inline: 19px;
+  background: linear-gradient(90deg,var(--accent) var(--progress,0%),#ffffff14 var(--progress,0%));
+  border-radius: 4px;
+}
+.wos-portraits { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 7px; padding: 2px 3px 0; }
+.wos-portraits .wos-card {
+  display: flex; flex-direction: column; align-items: stretch; gap: 8px;
+  padding: 3px 3px 8px; margin: 0; position: relative; min-width: 0;
+}
+.wos-portraits .wos-photo-wrap { width: 100%; height: auto; aspect-ratio: 4/5; border-radius: 10px; }
+.wos-portraits .wos-photo { transition: transform 180ms ease; }
+.wos-portraits .wos-card:hover .wos-photo { transform: scale(1.045); }
+.wos-portraits .wos-photo-placeholder { font-size: 26px; font-weight: 550; letter-spacing: -.8px; }
+.wos-portraits .wos-info { padding-inline: 2px; }
+.wos-portraits .wos-actor-name, .wos-portraits .wos-character-name {
+  white-space: normal; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2;
+  font-size: 13px; line-height: 1.32; overflow-wrap: anywhere;
+}
+.wos-portraits .wos-character-name { font-size: 12px; }
+.wos-portraits .wos-card-arrow { display: none; }
+.wos-portraits .wos-card-trailing { position: absolute; top: 9px; left: 9px; }
+.wos-portraits .wos-match-pill { border-radius: 6px; padding: 3px 6px; background: #090f1ede; }
+.wos-portraits:has(.wos-card:only-child) { display: block; }
+.wos-portraits .wos-card:only-child { flex-direction: row; align-items: center; gap: 15px; }
+.wos-portraits .wos-card:only-child .wos-photo-wrap { width: 86px; }
+.wos-portraits .wos-card:only-child .wos-actor-name { font-size: 18px; }
+.wos-portraits .wos-card:only-child .wos-character-name { font-size: 14px; }
+.wos-portraits:has(.wos-card:nth-child(2):last-child) { grid-template-columns: repeat(2, minmax(0,1fr)); }
+.wos-portraits:has(.wos-card:nth-child(2):last-child) .wos-photo-wrap { aspect-ratio: 6/5; }
+.wos-expand { display: none; }
+.wos-panel.wos-mini {
+  flex-direction: row; width: fit-content; max-width: min(340px, 100vw - 36px);
+  align-items: center; border-radius: 16px; padding: 4px 5px 4px 11px;
+}
+.wos-mini > :not(.wos-header,.wos-expand), .wos-mini .wos-header > :not(.wos-close-btn) { display: none; }
+.wos-mini .wos-header { order: 2; padding: 0; }
+.wos-mini .wos-expand {
+  display: flex; min-width: 0; align-items: center; gap: 9px;
+  font-size: 13px; padding: 6px; text-align: left;
+}
+.wos-mini .wos-expand::before { content: "Cast"; font-size: 12px; color: var(--accent); }
+.wos-expand span { white-space: nowrap; text-overflow: ellipsis; overflow: hidden; }
+.wos-retry { color: var(--accent); display: flex; gap: 7px; align-items: center; padding: 6px 0; margin-top: 12px; font-size: 13px; }
 @media (max-width: 400px), (max-height: 450px) {
-  .wos-panel { inset: 7px auto auto 7px; width: min(355px,100vw - 14px); max-height: calc(100dvh - 14px); border-radius: 16px; }
+  .wos-panel { inset: 7px 7px auto auto; width: min(355px,100vw - 14px); max-height: calc(100dvh - 14px); border-radius: 16px; }
   .wos-header, .wos-heading, .wos-footer { padding-block: 5px; }
   .wos-title-text { font-size: 18px; }
   .wos-card { gap: 9px; padding: 6px; }
   .wos-photo-wrap { width: 44px; height: 52px; }
 }
+@media (max-width: 320px) { .wos-wordmark { font-size: 0; gap: 0; } }
 @media (max-height: 330px) { .wos-footer, .wos-heading { display: none; } }
 @media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } }

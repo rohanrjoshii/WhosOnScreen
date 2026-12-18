@@ -84,14 +84,14 @@ export class WOSFloatingTrigger {
       .wos-float-pill:hover {
         opacity: 1;
         background: #29253e;
-        border-color: #c0b3ff;
+        border-color: #85ddff;
         transform: translateY(-1px);
       }
       .wos-float-pill:active {
         transform: translateY(0);
       }
       .wos-float-pill:focus-visible {
-        outline: 2px solid #c0b3ff;
+        outline: 2px solid #85ddff;
         outline-offset: 2px;
       }
       @media (prefers-reduced-motion: reduce) {
@@ -103,7 +103,7 @@ export class WOSFloatingTrigger {
       .wos-float-icon {
         width: 20px;
         height: 20px;
-        color: #c0b3ff;
+        color: #85ddff;
         display: flex;
         align-items: center;
         justify-content: center;

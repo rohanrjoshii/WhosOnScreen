@@ -52,6 +52,7 @@ async function build() {
 
   // Copy static files
   copy(path.join(ROOT, 'manifest.json'), 'manifest.json');
+  copy(path.join(ROOT, 'embed.js'), 'embed.js');
   copy(path.join(ROOT, 'src', 'offscreen', 'offscreen.html'), 'offscreen.html');
   copy(path.join(ROOT, 'src', 'options', 'options.html'), 'options.html');
   copy(path.join(ROOT, 'icons', 'icon16.png'), 'icons/icon16.png');

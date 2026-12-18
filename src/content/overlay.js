@@ -82,6 +82,7 @@ export class WOSOverlay {
     if (this.host.parentNode !== parent) {
       try {
         parent.appendChild(this.host);
+        if (this.isOpen()) this.host.showPopover?.();
       } catch (_) {
         if (this.host.parentNode !== document.documentElement) {
           document.documentElement.appendChild(this.host);
@@ -91,9 +92,11 @@ export class WOSOverlay {
   }
 
   unmount() {
+    this._editingTitle = false;
     this._generation++;
     this.state = 'hidden';
     try { this.host?.hidePopover?.(); } catch (_) { }
+    clearTimeout(this._miniTimer);
     this._stopNowPlayingPolling();
     if (this._fullscreenHandler) {
       window.removeEventListener('fullscreenchange', this._fullscreenHandler);
@@ -113,27 +116,39 @@ export class WOSOverlay {
 
   // ─── State Transitions ────────────────────────────────────────────────────
 
-  show() {
+  show(focus = true) {
     if (!this.panel) this.mount();
     if (!this.isOpen()) {
-      this._previouslyFocused = document.activeElement;
+      this._previouslyFocused = focus ? document.activeElement : null;
     }
     this.panel.inert = false;
     this.panel.setAttribute('aria-hidden', 'false');
     this.panel.classList.add('wos-visible');
     try { this.host.showPopover?.(); } catch (_) { }
     this.setLoading('Finding title…');
+    if (!focus) {
+      this._miniTimer = setTimeout(() => {
+        if (this.isOpen() && this._fullCast.length && this.currentView === 'onscreen' &&
+            !this.panel.matches(':hover') && !this.shadow.activeElement && this.searchBar.hidden &&
+            !getActiveVideoElement()?.paused) this.panel.classList.add('wos-mini');
+      }, 8500);
+    }
     this._startNowPlayingPolling();
-    requestAnimationFrame(() => this.closeBtn?.focus({ preventScroll: true }));
+    if (focus) requestAnimationFrame(() => this.closeBtn?.focus({ preventScroll: true }));
   }
 
   hide() {
     if (!this.panel) return;
+    clearTimeout(this._miniTimer);
     const wasVisible = this.isOpen();
+    this._editingTitle = false;
+    this.currentView = 'onscreen';
+    this._toggleSearchBar(false);
     this.panel.classList.remove('wos-visible');
     try { this.host.hidePopover?.(); } catch (_) { }
     this.panel.setAttribute('aria-hidden', 'true');
     this.panel.inert = true;
+    this._editingTitle = false;
     this._generation++;
     this.state = 'hidden';
     this._stopNowPlayingPolling();
@@ -149,9 +164,14 @@ export class WOSOverlay {
   }
 
   setLoading(title) {
+    clearTimeout(this._miniTimer);
     this._generation++;
     this._lastNowPlaying = null;
     this._updateMusicRow();
+    this._indexFailed = false;
+    this._editingTitle = false;
+    this._lookupError = null;
+    this.panel.classList.remove('wos-mini');
     this.state = 'loading';
     this.currentView = 'onscreen';
     this._lastRenderSignature = '';
@@ -167,7 +187,7 @@ export class WOSOverlay {
     this.titleText.title = '';
     this.heading.hidden = false;
     this.episodeEyebrow.hidden = this.tabs.hidden = this.rescanBtn.hidden = true;
-    this.searchToggleBtn.disabled = true;
+    this.miniBtn.hidden = this.searchToggleBtn.hidden = this.searchToggleBtn.disabled = true;
     this._renderLoading();
   }
 
@@ -184,6 +204,7 @@ export class WOSOverlay {
   updateVideoTime(videoInfo) {
     if (!videoInfo) return;
     this._videoTime = videoInfo;
+    this.panel.style.setProperty('--progress', Math.max(0, Math.min(100, videoInfo.progressPercent || 0)) + '%');
     const episode = this._season && this._episode ? `S${this._season} · E${this._episode}` : '';
     const clock = videoInfo.formattedTime;
     const label = [episode, clock].filter(Boolean).join('   /   ');
@@ -202,6 +223,7 @@ export class WOSOverlay {
       this._needsManualSearch = data.needsManualSearch || false;
       this._isNonMovieContent = data.isNonMovieContent || false;
       this._needsApiKey = !!data.needsApiKey;
+      this._lookupError = data.lookupError;
       this._isDrmBlocked = !!data.isDrmBlocked;
       this._popularSuggestions = data.popularSuggestions || [];
       this._durationMs = data.durationMs || null;
@@ -235,6 +257,7 @@ export class WOSOverlay {
     }
 
     this.titleText.textContent = this._title;
+    this.miniBtn.hidden = !this._fullCast.length;
     this.titleText.title = this._title;
     this.heading.hidden = !this._fullCast.length;
     this.searchToggleBtn.disabled = false;
@@ -277,8 +300,10 @@ export class WOSOverlay {
         <div class="wos-wordmark">${icon('scan', 23)} WhosOnScreen</div>
         <button class="wos-icon-btn" aria-label="Change title" title="Change title" aria-expanded="false">${icon('search')}</button>
         <button class="wos-icon-btn wos-settings" aria-label="Open settings" title="Settings">${icon('settings')}</button>
+        <button class="wos-icon-btn wos-minimize" aria-label="Minimize cast" title="Minimize cast" hidden><svg width="18" height="18" viewBox="0 0 20 20" stroke="currentColor" stroke-width="2"><path d="M4 12h12"/></svg></button>
         <button class="wos-icon-btn wos-close-btn" aria-label="Close" title="Close (Esc)">${icon('close', 20)}</button>
       </header>
+      <button class="wos-expand" aria-label="Expand cast"><span></span></button>
       <div class="wos-heading">
         <h1 class="wos-title-text"></h1><span class="wos-episode-eyebrow" hidden></span>
       </div>
@@ -294,6 +319,18 @@ export class WOSOverlay {
       <div class="wos-content" aria-live="polite"></div>
       <footer class="wos-footer"><kbd>${/mac/i.test(navigator.userAgentData?.platform || navigator.platform) ? '⌥ W' : 'Alt + W'}</kbd></footer>`;
     const find = (selector) => panel.querySelector(selector);
+    this.miniBtn = find('.wos-minimize');
+    this.expandBtn = find('.wos-expand');
+    this.miniBtn.onclick = () => {
+      clearTimeout(this._miniTimer);
+      this._toggleSearchBar(false);
+      panel.classList.add('wos-mini');
+      this.expandBtn.focus({ preventScroll: true });
+    };
+    this.expandBtn.onclick = () => {
+      panel.classList.remove('wos-mini');
+      this.miniBtn.focus({ preventScroll: true });
+    };
     this.heading = find('.wos-heading');
     this.titleText = find('h1');
     this.episodeEyebrow = find('.wos-episode-eyebrow');
@@ -384,7 +421,9 @@ export class WOSOverlay {
   // ─── View Switching ───────────────────────────────────────────────────────
 
   back() {
-    if (!this.searchBar.hidden) {
+    if (this.panel?.classList.contains('wos-mini')) {
+      this.expandBtn.click();
+    } else if (!this.searchBar.hidden) {
       this._toggleSearchBar(false);
     } else if (this.currentView === 'detail') {
       this._switchView(this.previousListView);
@@ -420,6 +459,8 @@ export class WOSOverlay {
       return;
     }
     const scene = this.currentView === 'onscreen';
+    this.expandBtn.firstChild.textContent = this._mode === 'face_detected'
+      ? this._matches.map(p => p.name).join('  ·  ') : this._title;
     for (const button of this.tabs.querySelectorAll('[data-view]')) {
       button.setAttribute('aria-pressed', String(button.dataset.view === this.currentView));
     }
@@ -431,7 +472,7 @@ export class WOSOverlay {
         this._lastRenderSignature = sig;
         const focused = this.shadow.activeElement;
         const focusedIndex = [...this.content.querySelectorAll('.wos-card')].indexOf(focused);
-        this.content.innerHTML = '<div class="wos-section-title"></div><div class="wos-cards-list"></div>';
+        this.content.innerHTML = '<div class="wos-section-title"></div><div class="wos-cards-list wos-portraits"></div>';
         const list = this.content.lastElementChild;
         this._matches.forEach((person, i) => list.append(this._createCard(person, i)));
         if (focusedIndex >= 0) (list.children[focusedIndex] || list.firstElementChild)?.focus({ preventScroll: true });
@@ -466,7 +507,8 @@ export class WOSOverlay {
     const face = this._mode === 'face_detected';
     const source = face ? 'Face matches' : this._mode === 'dialogue_match' ? 'From dialogue'
       : this._mode === 'heuristic' ? 'Possible matches' : 'Top billed';
-    const note = face ? (this._durationMs != null ? `${this._durationMs} ms` : '')
+    const note = face ? (this._videoTime?.isPaused ? 'Paused' : 'Live')
+      : this._indexFailed ? 'Face ID unavailable'
       : this._indexingInProgress ? 'Preparing face ID…'
       : this._isDrmBlocked ? 'Frame unavailable' : this._mode === 'top_billed' ? 'No face match' : '';
     const signature = source + note;
@@ -503,6 +545,7 @@ export class WOSOverlay {
     if (person.profileUrl) {
       const img = document.createElement('img');
       img.className = 'wos-photo';
+      img.referrerPolicy = 'no-referrer';
       img.src = person.profileUrl;
       img.alt = person.name || 'Actor';
       img.decoding = 'async';
@@ -577,6 +620,7 @@ export class WOSOverlay {
   }
 
   async _openActorDetail(person) {
+    clearTimeout(this._miniTimer);
     this._listScroll = this.content.scrollTop;
     this._returnKey = this._personCacheKey(person);
     this._selectedPerson = person;
@@ -850,9 +894,8 @@ export class WOSOverlay {
     tmdbLink.title = `View ${actorName}'s full filmography on TMDB`;
     tmdbLink.innerHTML = `<span class="wos-link-icon">TMDB</span><span>Open profile ↗</span>`;
 
-    const validImdbId = details?.imdbId && /^nm\d+$/.test(details.imdbId)
-      ? details.imdbId
-      : null;
+    const imdbId = details?.imdbId || person.imdbId;
+    const validImdbId = /^nm\d+$/.test(imdbId) ? imdbId : null;
 
     const imdbLink = document.createElement('a');
     imdbLink.className = 'wos-detail-link wos-imdb-link';
@@ -1025,10 +1068,16 @@ export class WOSOverlay {
     const card = document.createElement('div');
     card.className = 'wos-search-prompt-card';
 
-    card.innerHTML = `
-        <div class="wos-prompt-title">What are you watching?</div>
-        <p class="wos-prompt-sub">${this._needsApiKey ? 'Try a demo below or add a TMDB token in Settings to search more titles.' : 'Enter the movie or series title to find its cast.'}</p>
-      `;
+    const heading = document.createElement('div');
+    heading.className = 'wos-prompt-title';
+    heading.textContent = this._title || 'Waiting for the video title';
+    const hint = document.createElement('p');
+    hint.className = 'wos-prompt-sub';
+    hint.textContent = this._lookupError
+      ? this._friendlyError(this._lookupError)
+      : this._title ? 'No cast found for this title. Check the name or try again.'
+        : 'Start playback or reveal the player controls. You can also enter a title below.';
+    card.append(heading, hint);
 
     const inputRow = document.createElement('div');
     inputRow.className = 'wos-prompt-input-row';
@@ -1062,29 +1111,14 @@ export class WOSOverlay {
     inputRow.append(input, submitBtn);
     card.appendChild(inputRow);
 
-    // Popular suggestions pills
-    const suggestions = this._popularSuggestions && this._popularSuggestions.length > 0
-      ? this._popularSuggestions
-      : ['Panchayat', 'Mirzapur', 'The Night Manager', 'Aarya'];
-
-    const pillsWrap = document.createElement('div');
-    pillsWrap.className = 'wos-pills-wrap';
-
-    suggestions.forEach((title) => {
-      const pill = document.createElement('button');
-      pill.type = 'button';
-      pill.className = 'wos-pill';
-      pill.textContent = title;
-      pill.addEventListener('click', () => {
-        input.value = title;
-        this._handleSearchSubmit(title);
-      });
-      pillsWrap.appendChild(pill);
-    });
-
-    card.appendChild(pillsWrap);
+    input.addEventListener('input', () => { this._editingTitle = true; });
+    if (!input.value && this._title) input.value = this._title;
+    const retry = document.createElement('button');
+    retry.className = 'wos-retry';
+    retry.innerHTML = icon('refresh', 15) + ' Check player again';
+    retry.onclick = () => this.onRetry?.();
+    card.append(retry);
     this.content.appendChild(card);
-    requestAnimationFrame(() => { input.focus(); input.select(); });
   }
 
   _handleSearchSubmit(titleParam) {
@@ -1094,6 +1128,7 @@ export class WOSOverlay {
     this._needsManualSearch = false;
     this._toggleSearchBar(false);
     this.setLoading(query);
+    this.onManualTitle?.();
     this.closeBtn.focus();
     const generation = this._generation;
     chrome.runtime.sendMessage({ type: MSG.SEARCH_TITLE, title: query }).then(res => {
@@ -1157,6 +1192,7 @@ export class WOSOverlay {
 
   _friendlyError(message) {
     const text = String(message || '');
+    if (/fetch|timeout|network|timed out|aborted/i.test(text)) return 'The cast service is unreachable. Check your connection and try again.';
     if (/TMDB HTTP 401|unauthori[sz]ed|api key/i.test(text)) {
       return 'TMDB API token needed. Open Settings to configure.';
     }

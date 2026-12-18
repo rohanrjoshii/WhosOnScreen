@@ -4,6 +4,7 @@
  */
 export const MSG = {
   // ─── Service Worker ↔ Content Script ───
+  EMBED_PLAYBACK:     'wos:embed-playback',
   PING:               'wos:ping',
   GET_TITLE:          'wos:get-title',
   SHOW_OVERLAY:       'wos:show-overlay',
