@@ -2,7 +2,7 @@
  * WhosOnScreen – Floating Player Trigger Button
  *
  * A discreet, high-polish floating glass pill that appears on video players:
- *  - Unobtrusive: Floats near top-right corner of video player
+ *  - Unobtrusive: Floats near top-left corner of video player
  *  - Auto-fades during playback when mouse is idle (2.2s)
  *  - Re-appears on mouse movement
  *  - Isolated in Shadow DOM so host page styles cannot interfere
@@ -11,7 +11,7 @@
 
 import { getActiveVideoElement, getElementViewportRect } from './video-tracker.js';
 
-const APERTURE_ICON_SVG = `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="10" r="3"/><path d="M7 18c0-2.2 2.2-4 5-4s5 1.8 5 4"/><path d="M3 12h2M19 12h2M12 3v2M12 19v2"/></svg>`;
+import { icon } from './icons.js';
 
 export class WOSFloatingTrigger {
   constructor(onToggle) {
@@ -34,7 +34,7 @@ export class WOSFloatingTrigger {
     this.host = document.createElement('wos-floating-trigger');
     this.host.setAttribute('popover', 'manual');
     this.host.style.cssText =
-      'all: initial; position: fixed; top: 24px; right: 24px; width: 0; height: 0; margin: 0; padding: 0; border: 0; z-index: 2147483640; pointer-events: auto;';
+      'all: initial; position: fixed; top: 24px; right: 24px; width: max-content; height: auto; overflow: visible; margin: 0; padding: 0; border: 0; z-index: 2147483640; pointer-events: none;';
     document.documentElement.appendChild(this.host);
     this._fullscreenHandler = () => this._syncFullscreenParent();
     window.addEventListener('fullscreenchange', this._fullscreenHandler);
@@ -47,22 +47,21 @@ export class WOSFloatingTrigger {
       :host {
         all: initial;
         color-scheme: dark;
-        font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif;
+        font-family: ui-sans-serif, -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', system-ui, sans-serif;
       }
       .wos-float-pill {
         display: inline-flex;
         align-items: center;
         gap: 7px;
-        padding: 7px 15px 7px 12px;
-        border-radius: 20px;
-        background: rgba(10, 12, 18, 0.88);
-        backdrop-filter: blur(24px) saturate(160%);
-        -webkit-backdrop-filter: blur(24px) saturate(160%);
-        border: 1px solid rgba(255, 255, 255, 0.15);
-        box-shadow: 0 4px 20px rgba(0, 0, 0, 0.5);
-        color: #ffffff;
+        padding: 8px 14px 8px 11px;
+        font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
+        border-radius: 12px;
+        background: #181722ed;
+        border: 1px solid #ffffff32;
+        box-shadow: 0 4px 18px #0005;
+        color: #fafaff;
         font-size: 12px;
-        font-weight: 600;
+        font-weight: 650;
         letter-spacing: 0.01em;
         cursor: pointer;
         user-select: none;
@@ -70,59 +69,74 @@ export class WOSFloatingTrigger {
           opacity 200ms ease,
           transform 200ms cubic-bezier(0.16, 1, 0.3, 1),
           background 150ms ease,
-          border-color 150ms ease;
+          border-color 150ms ease,
+          box-shadow 150ms ease;
         opacity: 0;
         transform: translateY(-4px);
         pointer-events: none;
+        will-change: transform, opacity;
       }
       .wos-float-pill.wos-visible {
-        opacity: 0.95;
+        opacity: 1;
         transform: translateY(0);
         pointer-events: auto;
       }
       .wos-float-pill:hover {
         opacity: 1;
-        background: rgba(18, 22, 32, 0.96);
-        border-color: rgba(255, 255, 255, 0.3);
-        box-shadow: 0 6px 24px rgba(0, 0, 0, 0.6);
+        background: #29253e;
+        border-color: #c0b3ff;
         transform: translateY(-1px);
       }
       .wos-float-pill:active {
         transform: translateY(0);
       }
       .wos-float-pill:focus-visible {
-        outline: 2px solid rgba(255, 255, 255, 0.8);
+        outline: 2px solid #c0b3ff;
         outline-offset: 2px;
       }
       @media (prefers-reduced-motion: reduce) {
         .wos-float-pill {
-          transition-duration: 0.01ms;
+          transition: opacity 140ms ease, background 150ms ease, border-color 150ms ease;
+          transform: none;
         }
       }
       .wos-float-icon {
-        color: rgba(255, 255, 255, 0.8);
+        width: 20px;
+        height: 20px;
+        color: #c0b3ff;
         display: flex;
         align-items: center;
+        justify-content: center;
       }
       .wos-float-text {
-        color: #ffffff;
+        color: #fffdf9;
       }
     `;
     this.shadow.appendChild(style);
 
     this.btn = document.createElement('button');
+    this.btn.inert = true;
     this.btn.type = 'button';
     this.btn.className = 'wos-float-pill';
-    this.btn.setAttribute('aria-label', 'Open WhosOnScreen X-Ray');
-    this.btn.title = 'Open WhosOnScreen X-Ray (Alt+W / ⌥W)';
+    this.btn.setAttribute('aria-label', 'Open WhosOnScreen cast');
+    this.btn.title = 'Open WhosOnScreen cast (Alt+W / ⌥W)';
     this.btn.innerHTML = `
-      <span class="wos-float-icon">${APERTURE_ICON_SVG}</span>
-      <span class="wos-float-text">X-Ray</span>
+      <span class="wos-float-icon">${icon('scan', 19)}</span>
+      <span class="wos-float-text">Cast</span>
     `;
 
     this.btn.addEventListener('click', (e) => {
       e.stopPropagation();
       if (this.onToggle) this.onToggle();
+    });
+    this.btn.addEventListener('mouseenter', () => {
+      clearTimeout(this.idleTimer);
+    });
+    this.btn.addEventListener('mouseleave', () => {
+      clearTimeout(this.idleTimer);
+      this.idleTimer = setTimeout(() => {
+        if (!this.overlayOpen) this.hide();
+      }, 2200);
     });
 
     this.shadow.appendChild(this.btn);
@@ -177,7 +191,9 @@ export class WOSFloatingTrigger {
     };
 
     const onPointerActivity = () => {
-      if (this._pointerRaf) return;
+      if (this._pointerRaf || this.overlayOpen || document.hidden) return;
+      if (performance.now() < this._nextActivity) return;
+      this._nextActivity = performance.now() + 120;
       this._pointerRaf = requestAnimationFrame(() => {
         this._pointerRaf = 0;
         showAndResetTimer();
@@ -191,54 +207,25 @@ export class WOSFloatingTrigger {
     // Periodically check if a qualifying video is currently present and keep
     // the pill anchored as the page scrolls or the player resizes.
     this._qualifyingTimer = setInterval(() => {
-      const qualifyingVideo = this._getQualifyingVideo();
-      if (!qualifyingVideo) {
-        if (this.isVisible) this.hide();
-      } else if (this.isVisible) {
-        this.show();
-      }
+      if (this.isVisible && !document.hidden) this.show();
     }, 2000);
-  }
-
-  _getQualifyingVideo() {
-    const videos = Array.from(document.querySelectorAll('video'));
-    for (const v of videos) {
-      // Keep the trigger threshold aligned with the tracker/engine threshold.
-      const rect = v.getBoundingClientRect();
-      if (rect.width < 280 || rect.height < 150) continue;
-
-      // Ignore short looping ads / mute backgrounds (hero banners < 15s)
-      if (v.loop && v.muted && v.duration > 0 && v.duration < 15) continue;
-
-      // Must be visible in the DOM
-      const style = window.getComputedStyle(v);
-      if (style.display === 'none' || style.visibility === 'hidden' || parseFloat(style.opacity) < 0.2) {
-        continue;
-      }
-
-      return v;
-    }
-    // Same-origin embedded players (used by several streaming sites) are not
-    // returned by a top-document query.
-    const active = getActiveVideoElement();
-    if (active && active !== videos[0]) {
-      const rect = active.getBoundingClientRect();
-      if (rect.width >= 280 && rect.height >= 150) return active;
-    }
-
-    return null;
   }
 
   show() {
     if (this.overlayOpen || !this.btn) return;
-    const video = this._getQualifyingVideo();
-    if (!video) {
+    const video = getActiveVideoElement();
+    const bounds = video && getElementViewportRect(video);
+    if (!video || !bounds || bounds.width < 280 || bounds.height < 150 ||
+        bounds.bottom < 60 || bounds.top > innerHeight - 60 ||
+        bounds.right < 100 || bounds.left > innerWidth - 100 ||
+        (video.loop && video.muted && video.duration > 0 && video.duration < 15) ||
+        !video.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true })) {
       if (this.isVisible) this.hide();
       return;
     }
 
     // Dynamically position near top-left of the active video player (Prime Video style)
-    const rect = getElementViewportRect(video) || video.getBoundingClientRect();
+    const rect = bounds;
     const isFullscreen = !!document.fullscreenElement;
 
     if (!isFullscreen && rect.top >= 0 && rect.left >= 0) {
@@ -254,6 +241,7 @@ export class WOSFloatingTrigger {
       this.host.style.right = 'auto';
     }
 
+    this.btn.inert = false;
     this.isVisible = true;
     try { this.host.showPopover?.(); } catch (_) {}
     this.btn.classList.add('wos-visible');
@@ -261,6 +249,7 @@ export class WOSFloatingTrigger {
 
   hide() {
     if (!this.btn) return;
+    this.btn.inert = true;
     this.isVisible = false;
     try { this.host.hidePopover?.(); } catch (_) {}
     this.btn.classList.remove('wos-visible');

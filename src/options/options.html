@@ -2,206 +2,109 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>WhosOnScreen Settings</title>
-  <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Settings · WhosOnScreen</title>
   <style>
-    :root {
-      color-scheme: dark;
-      font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
-      background: #080a12;
-      color: #f1f5f9;
-    }
-    * { box-sizing: border-box; margin: 0; padding: 0; }
+    :root { color-scheme: dark; --accent:#c0b3ff; --line:#ffffff1a; --quiet:#b2b1c2; }
+    * { box-sizing:border-box; }
     body {
-      min-width: 320px;
-      background:
-        radial-gradient(circle at 80% 10%, rgba(129, 140, 248, 0.06) 0%, transparent 50%),
-        radial-gradient(circle at 20% 80%, rgba(99, 102, 241, 0.04) 0%, transparent 40%),
-        #080a12;
+      margin:0; min-height:100vh;
+      background:radial-gradient(ellipse at 20% 0%,#25213a,transparent 55%),#101018;
+      color:#fafafa; font:15px/1.55 -apple-system,BlinkMacSystemFont,"Segoe UI",system-ui,sans-serif;
+      -webkit-font-smoothing:antialiased;
     }
-    main { width: min(680px, calc(100% - 32px)); margin: 0 auto; padding: 48px 0 56px; }
-    header { margin-bottom: 32px; }
-    .eyebrow {
-      display: inline-flex;
-      align-items: center;
-      gap: 8px;
-      color: #818cf8;
-      font-size: 11px;
-      font-weight: 700;
-      letter-spacing: 0.10em;
-      text-transform: uppercase;
-      margin-bottom: 10px;
+    main { width:min(900px,100% - 48px); margin:auto; padding:clamp(26px,7vh,82px) 0; }
+    header, .row, .field, .actions, .key { display:flex; align-items:center; gap:12px; }
+    header { font-weight:680; font-size:18px; letter-spacing:-.6px; border-bottom:1px solid var(--line); padding-bottom:21px; }
+    svg, a { color:var(--accent); }
+    article { display:grid; grid-template-columns: 1fr 2.2fr; gap:52px; margin-top:42px; }
+    h1,h2,p { margin:0; }
+    h1 { font-size:38px; line-height:1.1; letter-spacing:-1.5px; font-weight:650; }
+    h2, .row strong { display:block; font-size:16px; letter-spacing:-.2px; font-weight:625; }
+    p,.hint,.key { color:var(--quiet); font-size:14px; }
+    p { margin-top:5px; }
+    .key { gap:6px; margin-top:24px; }
+    kbd { font-family:inherit; font-size:13px; font-weight:500; border:1px solid #ffffff30; border-radius:6px; padding:1px 7px; color:#e3e1f1; background:#ffffff08; }
+    section { background:#1d1d29; border:1px solid var(--line); border-radius:18px; margin-bottom:16px; }
+    .block { padding:23px 25px; }
+    .block + .block { border-top:1px solid var(--line); }
+    .row { justify-content:space-between; gap:24px; }
+    a { text-underline-offset:3px; }
+    .field { margin:17px 0 9px; background:#12121b; border:1px solid #ffffff30; padding:3px 5px 3px 14px; border-radius:11px; }
+    .field:focus-within { border-color:var(--accent); }
+    input, button { font:inherit; color:inherit; }
+    #tmdb-key { min-width:0; flex:1; outline:none; background:transparent; border:none; font-size:14px; }
+    .hint { font-size:13px; }
+    button { flex:none; cursor:pointer; background:#ffffff07; font-weight:590; font-size:14px; border:1px solid #ffffff20; border-radius:10px; padding:9px 14px; }
+    button:hover { background:#ffffff13; }
+    #reveal { border:none; background:none; color:var(--accent); font-size:13px; }
+    #save { padding:11px 19px; background:var(--accent); border:0; color:#1c1730; }
+    #save:hover { background:#d5ccff; }
+    button:disabled { cursor:wait; opacity:.55; }
+    :focus-visible { outline:2px solid var(--accent); outline-offset:3px; }
+    #auto-pause { appearance:none; flex:none; width:44px; height:25px; background:#535263; border-radius:20px; margin:0; padding:3px; cursor:pointer; }
+    #auto-pause::before { content:""; display:block; width:19px; height:19px; background:white; border-radius:50%; }
+    #auto-pause:checked { background:var(--accent); }
+    #auto-pause:checked::before { transform:translateX(19px); background:#211b38; }
+    .actions { justify-content:flex-end; margin:22px 0; }
+    #status { font-size:14px; margin-right:auto; }
+    details { padding-top:18px; border-top:1px solid var(--line); color:var(--quiet); font-size:14px; }
+    summary { cursor:pointer; }
+    @media(max-width:740px) {
+      article { grid-template-columns:minmax(0,1fr); gap:22px; margin-top:26px; }
+      aside { display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; }
+      h1 { font-size:30px; }
+      .key { margin-top:0; }
+      .block { padding:18px; }
+      main { width:calc(100% - 28px); }
+      .row { gap:12px; }
     }
-    .eyebrow-icon {
-      width: 22px;
-      height: 22px;
-      border-radius: 6px;
-      background: linear-gradient(135deg, #818cf8, #6366f1);
-      display: inline-flex;
-      align-items: center;
-      justify-content: center;
-    }
-    h1 {
-      font-size: 32px;
-      font-weight: 800;
-      letter-spacing: -0.04em;
-      line-height: 1.2;
-      background: linear-gradient(135deg, #f1f5f9 0%, rgba(255,255,255,0.7) 100%);
-      -webkit-background-clip: text;
-      -webkit-text-fill-color: transparent;
-      background-clip: text;
-    }
-    h2 { font-size: 16px; font-weight: 700; letter-spacing: -0.01em; }
-    p { color: rgba(255,255,255,0.5); font-size: 13px; line-height: 1.6; }
-    section {
-      margin-top: 16px;
-      padding: 20px;
-      border: 1px solid rgba(255,255,255,0.07);
-      border-radius: 16px;
-      background: rgba(255,255,255,0.03);
-      transition: border-color 200ms ease;
-    }
-    section:hover {
-      border-color: rgba(255,255,255,0.12);
-    }
-    label {
-      display: block;
-      margin-top: 16px;
-      color: rgba(255,255,255,0.8);
-      font-size: 12px;
-      font-weight: 600;
-    }
-    input[type="password"], input[type="text"] {
-      width: 100%;
-      margin-top: 8px;
-      padding: 10px 14px;
-      border: 1px solid rgba(255,255,255,0.10);
-      border-radius: 10px;
-      background: rgba(0,0,0,0.3);
-      color: #fff;
-      font: inherit;
-      font-size: 13px;
-      transition: all 200ms ease;
-    }
-    input:focus {
-      outline: none;
-      border-color: #818cf8;
-      box-shadow: 0 0 0 3px rgba(129,140,248,0.15);
-      background: rgba(129,140,248,0.04);
-    }
-    .hint {
-      display: block;
-      margin-top: 6px;
-      color: rgba(255,255,255,0.35);
-      font-size: 11px;
-      font-weight: 400;
-      line-height: 1.5;
-    }
-    .switch-row {
-      display: flex;
-      align-items: center;
-      gap: 10px;
-      margin-top: 14px;
-    }
-    .switch-row input { width: 17px; height: 17px; accent-color: #818cf8; }
-    .switch-row label { margin: 0; }
-    .actions {
-      display: flex;
-      flex-wrap: wrap;
-      gap: 10px;
-      margin-top: 24px;
-    }
-    button {
-      border: 1px solid rgba(255,255,255,0.10);
-      border-radius: 10px;
-      padding: 10px 18px;
-      background: rgba(255,255,255,0.06);
-      color: #fff;
-      font: inherit;
-      font-size: 12px;
-      font-weight: 600;
-      cursor: pointer;
-      transition: all 200ms ease;
-    }
-    button.primary {
-      border-color: rgba(129,140,248,0.4);
-      background: linear-gradient(135deg, #818cf8, #6366f1);
-      font-weight: 700;
-      box-shadow: 0 2px 12px rgba(129,140,248,0.25);
-    }
-    button:hover { background: rgba(255,255,255,0.10); }
-    button.primary:hover {
-      box-shadow: 0 4px 20px rgba(129,140,248,0.4);
-      transform: translateY(-1px);
-    }
-    button:active { transform: translateY(0); }
-    button:focus-visible { outline: 2px solid #818cf8; outline-offset: 2px; }
-    #status {
-      min-height: 20px;
-      margin-top: 14px;
-      color: #34d399;
-      font-size: 12px;
-      font-weight: 500;
-    }
-    .info-card {
-      margin-top: 24px;
-      padding: 16px 18px;
-      border-left: 3px solid #818cf8;
-      border-radius: 0 12px 12px 0;
-      background: rgba(129,140,248,0.05);
-      color: rgba(255,255,255,0.5);
-      font-size: 12px;
-      line-height: 1.6;
-    }
-    .info-card strong { color: rgba(255,255,255,0.7); }
-    @media (max-width: 520px) { main { padding-top: 28px; } h1 { font-size: 26px; } section { padding: 16px; } }
   </style>
 </head>
 <body>
   <main>
     <header>
-      <div class="eyebrow">
-        <span class="eyebrow-icon">
-          <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="white" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M15 12a3 3 0 1 1-6 0 3 3 0 0 1 6 0Z"/><path d="M2 12s3-7 10-7 10 7 10 7-3 7-10 7-10-7-10-7Z"/></svg>
-        </span>
-        WhosOnScreen
-      </div>
-      <h1>Settings</h1>
-      <p style="margin-top: 6px;">Configure credentials and tune your X-Ray experience.</p>
+      <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true">
+        <path d="M3 8V5a2 2 0 0 1 2-2h3m8 0h3a2 2 0 0 1 2 2v3m0 8v3a2 2 0 0 1-2 2h-3m-8 0H5a2 2 0 0 1-2-2v-3"/>
+        <circle cx="12" cy="10" r="3"/><path d="M7 17c1-4 9-4 10 0"/>
+      </svg>
+      WhosOnScreen
     </header>
-
-    <section aria-labelledby="metadata-heading">
-      <h2 id="metadata-heading">Title Metadata</h2>
-      <p>TMDB powers cast lookup, biographies, and filmography. Paste a TMDB API Read Access Token.</p>
-      <label for="tmdb-key">TMDB API token
-        <input id="tmdb-key" type="password" autocomplete="off" spellcheck="false" placeholder="Paste your TMDB v4 Read Access Token here">
-        <span class="hint">A v4 Read Access Token is recommended (a legacy API key also works). Stored only in Chrome extension local storage. Leave blank to use bundled demo titles.</span>
-      </label>
-    </section>
-
-    <section aria-labelledby="music-heading">
-      <h2 id="music-heading">Music Identification</h2>
-      <p>Song identification uses AcoustID (free, open-source). Press "What song is this?" to record a short sample and identify the track. No API key needed.</p>
-      <span class="hint" style="margin-top: 10px;">Powered by AcoustID + MusicBrainz. Audio is recorded only when you explicitly request identification and is not stored.</span>
-    </section>
-
-    <section aria-labelledby="behavior-heading">
-      <h2 id="behavior-heading">Playback</h2>
-      <div class="switch-row">
-        <input id="auto-pause" type="checkbox">
-        <label for="auto-pause">Open X-Ray automatically when a long video is paused</label>
-      </div>
-    </section>
-
-    <div class="actions">
-      <button class="primary" id="save" type="button">Save settings</button>
-      <button id="clear-cache" type="button">Clear cached data</button>
-    </div>
-    <div id="status" role="status" aria-live="polite"></div>
-
-    <div class="info-card"><strong>Privacy:</strong> Video frames are processed locally by the extension. The optional song-identification action records a short audio sample and sends a fingerprint to AcoustID (open-source); no audio or video data leaves your browser.</div>
+    <article>
+      <aside>
+        <h1>Settings</h1>
+        <div class="key">Toggle panel <kbd id="modifier">Alt</kbd><kbd>W</kbd></div>
+      </aside>
+      <form>
+        <section class="block">
+          <h2><label for="tmdb-key">TMDB access token</label></h2>
+          <p>Look up casts, biographies and film credits. Leave this blank to try the included demo titles.</p>
+          <div class="field">
+            <input id="tmdb-key" type="password" autocomplete="off" spellcheck="false" placeholder="Read access token or API key">
+            <button type="button" id="reveal" aria-controls="tmdb-key" aria-pressed="false">Show</button>
+          </div>
+          <div class="hint">Saved in this browser. <a href="https://www.themoviedb.org/settings/api" target="_blank" rel="noopener noreferrer">Get a token from TMDB ↗</a></div>
+        </section>
+        <section>
+          <div class="block row">
+            <label for="auto-pause"><strong>Open on pause</strong><span class="hint">Show the cast when you pause a video longer than 25 seconds.</span></label>
+            <input id="auto-pause" type="checkbox" role="switch">
+          </div>
+          <div class="block row">
+            <div><h2>Cached data</h2><p>Remove saved cast, face and song lookups. Your settings stay the same.</p></div>
+            <button type="button" id="clear-cache">Clear cache</button>
+          </div>
+        </section>
+        <div class="actions">
+          <span id="status" role="status"></span>
+          <button id="save" type="submit">Save settings</button>
+        </div>
+        <details>
+          <summary>How recognition uses your data</summary>
+          <p>Face matching runs locally. Title and actor searches use TMDB. When you choose “What song is this?”, the extension records a short audio sample and sends its fingerprint to AcoustID.</p>
+        </details>
+      </form>
+    </article>
   </main>
   <script src="options.js"></script>
 </body>

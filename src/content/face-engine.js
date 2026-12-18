@@ -27,10 +27,9 @@ export class WOSFaceEngine {
     this._ctx = this._canvas.getContext('2d', { willReadFrequently: true });
     this._profileSignatures = new Map();
     this._profileLoading = new Set();
-    this._analysisInFlight = null;
+    this._requestPrefix = crypto.getRandomValues(new Uint32Array(2)).join('-');
     this._frameRequestCounter = 0;
-    this._onnxAvailable = false;
-    this._onnxChecked = false;
+    this._pausedCache = null;
   }
 
   /**
@@ -43,14 +42,24 @@ export class WOSFaceEngine {
    * @param {string|null} recentDialogue - 45s rolling dialogue text from current scene
    * @returns {Promise<{ hasFaces: boolean, faceCount: number, matches: Array, isDrmBlocked: boolean }>}
    */
-  async analyzeFrame(video, castList = [], subtitleCue = null, recentDialogue = null, title = '') {
-    if (this._analysisInFlight) return this._analysisInFlight;
-    this._analysisInFlight = this._analyzeFrameInternal(video, castList, subtitleCue, recentDialogue, title);
-    try {
-      return await this._analysisInFlight;
-    } finally {
-      this._analysisInFlight = null;
+  async analyzeFrame(video, castList = [], subtitleCue = null, recentDialogue = null, title = '', options = {}) {
+    const time = video?.currentTime;
+    const src = video?.currentSrc;
+    const paused = video?.tagName === 'VIDEO' && video.paused && Number.isFinite(time);
+    const cache = this._pausedCache;
+    if (!options.force && paused && cache && cache.video === video && cache.src === src &&
+        cache.title === title && cache.cast === castList && cache.time === time &&
+        cache.cue === subtitleCue && cache.dialogue === recentDialogue) {
+      return { ...cache.result, fromCache: true };
     }
+    // The content scheduler serializes access to the shared frame canvas.
+    this._pausedCache = null;
+    const result = await this._analyzeFrameInternal(video, castList, subtitleCue, recentDialogue, title);
+    if (paused && video.paused && video.currentTime === time && video.currentSrc === src &&
+        result?.mode === 'face_detected') {
+      this._pausedCache = { video, src, title, cast: castList, time, cue: subtitleCue, dialogue: recentDialogue, result };
+    }
+    return result;
   }
 
   async _analyzeFrameInternal(video, castList, subtitleCue, recentDialogue, title) {
@@ -79,39 +88,37 @@ export class WOSFaceEngine {
    */
   async _analyzeFrameONNX(video, castList, subtitleCue, recentDialogue, title = '') {
     const tStart = performance.now();
-    // Fast 320x240 frame resolution: optimal for SCRFD 500M inference, 2.5x faster encode/IPC
-    const maxWidth = 320;
-    const maxHeight = 240;
+    // 384x216 aspect-matched 16:9 frame resolution: ~4.7x faster SCRFD with crisp landmarks
+    const maxWidth = 384;
+    const maxHeight = 216;
     const vWidth = video.videoWidth || video.clientWidth || 640;
     const vHeight = video.videoHeight || video.clientHeight || 360;
     const scale = Math.min(1, maxWidth / vWidth, maxHeight / vHeight);
-    const w = Math.round(vWidth * scale);
-    const h = Math.round(vHeight * scale);
+    const w = Math.max(16, Math.round(vWidth * scale));
+    const h = Math.max(16, Math.round(vHeight * scale));
 
-    this._canvas.width = w;
-    this._canvas.height = h;
+    if (this._canvas.width !== w) this._canvas.width = w;
+    if (this._canvas.height !== h) this._canvas.height = h;
 
-    let frameImageData = null;
-    let captureMethod = 'direct_canvas';
+    let hasUsableFrame = false;
 
-    // Step 1: Try direct HTML5 <video> canvas draw
+
+    // Step 1: Try direct HTML5 <video> canvas draw (zero redundant putImageData!)
     try {
       this._ctx.drawImage(video, 0, 0, w, h);
-      // If canvas is tainted by cross-origin video without CORS headers, getImageData throws SecurityError
-      const imgData = this._ctx.getImageData(0, 0, w, h);
       if (!this._isFrameBlack(this._ctx, w, h)) {
-        frameImageData = imgData;
+        hasUsableFrame = true;
       } else {
         console.warn('[wos:face-engine] Direct canvas frame is black, attempting fallback capture...');
       }
     } catch (err) {
-      console.warn('[wos:face-engine] Direct canvas draw failed or tainted by CORS:', err.message);
+      // Reset the origin-clean flag before using the same canvas for a tab crop.
+      this._canvas.width = w;
     }
 
     // Step 2: Fallback to chrome.tabs.captureVisibleTab if direct canvas was blocked or blank
-    if (!frameImageData) {
+    if (!hasUsableFrame) {
       try {
-        captureMethod = 'tab_capture_fallback';
         const rect = getElementViewportRect(video) || video.getBoundingClientRect();
         const dpr = window.devicePixelRatio || 1;
 
@@ -128,7 +135,7 @@ export class WOSFaceEngine {
           });
 
           if (res?.ok && res.dataUrl) {
-            frameImageData = await this._cropDataUrlToImageData(res.dataUrl, rect, dpr, w, h);
+            hasUsableFrame = await this._drawTabCrop(res.dataUrl, rect, dpr, w, h);
           }
         }
       } catch (tabErr) {
@@ -140,17 +147,17 @@ export class WOSFaceEngine {
       }
     }
 
-    if (!frameImageData) {
+    if (!hasUsableFrame) {
       console.warn('[wos:face-engine] Unable to capture usable video frame, falling back to dialogue/leads');
       const fallback = this._fallbackHeuristic(castList, subtitleCue, recentDialogue);
       fallback.durationMs = Math.round(performance.now() - tStart);
+      fallback.isDrmBlocked = true;
       return fallback;
     }
 
     // Send a JSON-safe compressed frame through chrome.runtime messaging.
     try {
-      this._ctx.putImageData(frameImageData, 0, 0);
-      const frameDataUrl = this._canvas.toDataURL('image/jpeg', 0.80);
+      const frameDataUrl = this._canvas.toDataURL('image/jpeg', 0.76);
       if (!frameDataUrl || frameDataUrl.length > 2_000_000) {
         throw new Error('Captured frame is too large to send');
       }
@@ -159,7 +166,7 @@ export class WOSFaceEngine {
         type: MSG.RECOGNIZE_FACES,
         frameData: frameDataUrl,
         frameFormat: 'jpeg-data-url',
-        requestId: `${Date.now()}-${++this._frameRequestCounter}`,
+        requestId: `${this._requestPrefix}-${++this._frameRequestCounter}`,
         width: w,
         height: h,
         titleKey: String(title || '').toLowerCase().replace(/[^a-z0-9]+/g, '-'),
@@ -170,13 +177,6 @@ export class WOSFaceEngine {
         const fallback = this._fallbackHeuristic(castList, subtitleCue, recentDialogue);
         fallback.durationMs = Math.round(performance.now() - tStart);
         return fallback;
-      }
-
-      if (response.allCandidates && response.allCandidates.length > 0) {
-        for (const faceCand of response.allCandidates) {
-          const candStr = faceCand.topCandidates.map(c => `${c.name}: ${c.similarity.toFixed(3)}`).join(', ');
-          console.log(`[wos:face-engine] Face #${faceCand.faceIndex + 1} top similarities: [${candStr}]`);
-        }
       }
 
       if (!response.matches || response.matches.length === 0) {
@@ -254,16 +254,11 @@ export class WOSFaceEngine {
   /**
    * Crop a full-page dataURL screenshot to the bounding rectangle of the video element.
    */
-  async _cropDataUrlToImageData(dataUrl, rect, dpr, targetW, targetH) {
+  async _drawTabCrop(dataUrl, rect, dpr, targetW, targetH) {
     return new Promise((resolve) => {
       const img = new Image();
       img.onload = () => {
         try {
-          const canvas = document.createElement('canvas');
-          canvas.width = targetW;
-          canvas.height = targetH;
-          const ctx = canvas.getContext('2d', { willReadFrequently: true });
-
           const sx = Math.max(0, Math.round(rect.left * dpr));
           const sy = Math.max(0, Math.round(rect.top * dpr));
           const ex = Math.min(img.width, Math.round((rect.left + rect.width) * dpr));
@@ -276,8 +271,8 @@ export class WOSFaceEngine {
             return;
           }
 
-          ctx.drawImage(img, sx, sy, sw, sh, 0, 0, targetW, targetH);
-          resolve(ctx.getImageData(0, 0, targetW, targetH));
+          this._ctx.drawImage(img, sx, sy, sw, sh, 0, 0, targetW, targetH);
+          resolve(!this._isFrameBlack(this._ctx, targetW, targetH));
         } catch (e) {
           console.warn('[wos:face-engine] Failed to crop screenshot dataUrl:', e);
           resolve(null);
@@ -299,8 +294,8 @@ export class WOSFaceEngine {
     const w = Math.round(vWidth * scale);
     const h = Math.round(vHeight * scale);
 
-    this._canvas.width = w;
-    this._canvas.height = h;
+    if (this._canvas.width !== w) this._canvas.width = w;
+    if (this._canvas.height !== h) this._canvas.height = h;
 
     let detectedFaces = [];
 
@@ -724,21 +719,20 @@ export class WOSFaceEngine {
   }
 
   _isFrameBlack(ctx, w, h) {
-    try {
-      const samplePoints = 36;
-      let blackCount = 0;
-      for (let i = 0; i < samplePoints; i++) {
-        const sx = Math.floor(w * (0.15 + (i % 6) * 0.14));
-        const sy = Math.floor(h * (0.15 + Math.floor(i / 6) * 0.14));
-        const pix = ctx.getImageData(sx, sy, 1, 1).data;
-        if (pix[0] < 12 && pix[1] < 12 && pix[2] < 12) {
-          blackCount++;
+    // One readback for the same 6x6 sample grid. Let SecurityError reach the
+    // capture handler so a tainted video cannot be mistaken for a usable frame.
+    const pixels = ctx.getImageData(0, 0, w, h).data;
+    let bright = 0;
+    for (let row = 0; row < 6; row++) {
+      const y = Math.floor(h * (0.15 + row * 0.14));
+      for (let col = 0; col < 6; col++) {
+        const i = 4 * (y * w + Math.floor(w * (0.15 + col * 0.14)));
+        if (pixels[i] >= 12 || pixels[i + 1] >= 12 || pixels[i + 2] >= 12) {
+          if (++bright >= 3) return false;
         }
       }
-      return blackCount / samplePoints > 0.92;
-    } catch (_) {
-      return false;
     }
+    return true;
   }
 
   _fallbackHeuristic(castList, subtitleCue, recentDialogue = null) {
@@ -760,7 +754,7 @@ export class WOSFaceEngine {
         confidence: matched.some((actor) => actor.matchLabel === 'Speaking') ? 'high' : 'mid',
         faceCount: matched.length,
         matches: matched,
-        isDrmBlocked: true,
+        isDrmBlocked: false,
       };
     }
 

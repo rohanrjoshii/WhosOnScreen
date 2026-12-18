@@ -15,10 +15,59 @@
 let session = null;
 let ort = null;
 let initPromise = null;
+let inferQueue = Promise.resolve();
 
-const INPUT_SIZE = 640;
+const DEFAULT_MAX_DIM = 384;
 const SCORE_THRESHOLD = 0.3;
 const NMS_THRESHOLD = 0.45;
+const INV_128 = 1 / 128.0;
+
+// Reusable offscreen canvases and tensor buffer to avoid per-frame GC spikes
+let inferCanvas = null;
+let inferCtx = null;
+let tempCanvas = null;
+let tempCtx = null;
+const tensorBufferCache = new Map();
+
+function getInferCanvas(w, h) {
+  if (!inferCanvas) {
+    inferCanvas = document.createElement('canvas');
+    inferCtx = inferCanvas.getContext('2d', { willReadFrequently: true });
+  }
+  if (inferCanvas.width !== w || inferCanvas.height !== h) {
+    inferCanvas.width = w;
+    inferCanvas.height = h;
+  }
+  return { canvas: inferCanvas, ctx: inferCtx };
+}
+
+function getTempCanvas(w, h) {
+  if (!tempCanvas) {
+    tempCanvas = document.createElement('canvas');
+    tempCtx = tempCanvas.getContext('2d', { willReadFrequently: true });
+  }
+  if (tempCanvas.width !== w || tempCanvas.height !== h) {
+    tempCanvas.width = w;
+    tempCanvas.height = h;
+  }
+  return { canvas: tempCanvas, ctx: tempCtx };
+}
+
+function getTensorBuffer(size) {
+  let buf = tensorBufferCache.get(size);
+  if (!buf) {
+    buf = new Float32Array(size);
+    if (tensorBufferCache.size > 6) tensorBufferCache.clear();
+    tensorBufferCache.set(size, buf);
+  }
+  return buf;
+}
+
+function enqueueInference(fn) {
+  const run = inferQueue.then(fn, fn);
+  inferQueue = run.catch(() => {});
+  return run;
+}
 
 /**
  * Initialize the ONNX session (called once, kept alive).
@@ -50,116 +99,93 @@ export async function initDetector() {
 }
 
 /**
- * Detect faces in an image.
+ * Detect faces in an image using aspect-matched multiple-of-32 inference sizing.
  *
  * @param {ImageData|HTMLCanvasElement} input - The image to detect faces in
  * @param {number} originalWidth - Original image width (for coordinate scaling)
  * @param {number} originalHeight - Original image height (for coordinate scaling)
+ * @param {{ maxDim?: number }} [options] - Inference options (default maxDim 384)
  * @returns {Promise<Array<{ bbox: number[], score: number, landmarks: number[][] }>>}
- *   bbox: [x, y, w, h] in original image coordinates
- *   landmarks: [[x,y], [x,y], [x,y], [x,y], [x,y]] — 5 points in original coords
  */
-export async function detectFaces(input, originalWidth, originalHeight) {
+export async function detectFaces(input, originalWidth, originalHeight, options = {}) {
   if (!session) await initDetector();
 
-  // Get pixel data
-  let imageData;
-  if (input instanceof ImageData) {
-    imageData = input;
-  } else if (input instanceof HTMLCanvasElement) {
-    const ctx = input.getContext('2d');
-    imageData = ctx.getImageData(0, 0, input.width, input.height);
+  const maxDim = options.maxDim || DEFAULT_MAX_DIM;
+  let drawSource;
+  let srcW;
+  let srcH;
+
+  if (input instanceof HTMLCanvasElement) {
+    drawSource = input;
+    srcW = input.width;
+    srcH = input.height;
+  } else if (input instanceof ImageData) {
+    const tmp = getTempCanvas(input.width, input.height);
+    tmp.ctx.putImageData(input, 0, 0);
+    drawSource = tmp.canvas;
+    srcW = input.width;
+    srcH = input.height;
   } else {
     throw new Error('detectFaces: input must be ImageData or HTMLCanvasElement');
   }
 
-  // Resize to INPUT_SIZE × INPUT_SIZE for the model
-  const resizedCanvas = document.createElement('canvas');
-  resizedCanvas.width = INPUT_SIZE;
-  resizedCanvas.height = INPUT_SIZE;
-  const resizedCtx = resizedCanvas.getContext('2d');
+  // Fit aspect-ratio cleanly into a multiple-of-32 tensor to avoid black padding compute
+  const scale = Math.min(maxDim / srcW, maxDim / srcH);
+  const scaledW = Math.max(1, Math.round(srcW * scale));
+  const scaledH = Math.max(1, Math.round(srcH * scale));
+  const inferW = Math.max(128, Math.ceil(scaledW / 32) * 32);
+  const inferH = Math.max(128, Math.ceil(scaledH / 32) * 32);
+  const padX = (inferW - scaledW) * 0.5;
+  const padY = (inferH - scaledH) * 0.5;
 
-  // Create a temp canvas from imageData
-  const tempCanvas = document.createElement('canvas');
-  tempCanvas.width = imageData.width;
-  tempCanvas.height = imageData.height;
-  const tempCtx = tempCanvas.getContext('2d');
-  tempCtx.putImageData(imageData, 0, 0);
-
-  // Scale to INPUT_SIZE maintaining aspect ratio with padding
-  const scale = Math.min(INPUT_SIZE / imageData.width, INPUT_SIZE / imageData.height);
-  const scaledW = Math.round(imageData.width * scale);
-  const scaledH = Math.round(imageData.height * scale);
-  const padX = (INPUT_SIZE - scaledW) / 2;
-  const padY = (INPUT_SIZE - scaledH) / 2;
-
+  const { ctx: resizedCtx } = getInferCanvas(inferW, inferH);
   resizedCtx.fillStyle = '#000';
-  resizedCtx.fillRect(0, 0, INPUT_SIZE, INPUT_SIZE);
-  resizedCtx.drawImage(tempCanvas, padX, padY, scaledW, scaledH);
+  resizedCtx.fillRect(0, 0, inferW, inferH);
+  resizedCtx.drawImage(drawSource, padX, padY, scaledW, scaledH);
 
-  const resizedData = resizedCtx.getImageData(0, 0, INPUT_SIZE, INPUT_SIZE);
-
-  // Prepare input tensor: NCHW format, float32, mean-subtracted (127.5) and normalized (/128)
-  const pixels = resizedData.data;
-  const inputArray = new Float32Array(3 * INPUT_SIZE * INPUT_SIZE);
-  const channelSize = INPUT_SIZE * INPUT_SIZE;
+  const pixels = resizedCtx.getImageData(0, 0, inferW, inferH).data;
+  const channelSize = inferW * inferH;
+  const inputArray = getTensorBuffer(3 * channelSize);
 
   for (let i = 0; i < channelSize; i++) {
-    const pi = i * 4;
-    inputArray[i] = (pixels[pi] - 127.5) / 128.0;                    // R
-    inputArray[channelSize + i] = (pixels[pi + 1] - 127.5) / 128.0;  // G
-    inputArray[2 * channelSize + i] = (pixels[pi + 2] - 127.5) / 128.0; // B
+    const pi = i << 2;
+    inputArray[i] = (pixels[pi] - 127.5) * INV_128;
+    inputArray[channelSize + i] = (pixels[pi + 1] - 127.5) * INV_128;
+    inputArray[2 * channelSize + i] = (pixels[pi + 2] - 127.5) * INV_128;
   }
 
-  // Check average brightness to detect black/blank frames
-  let totalBrightness = 0;
-  const sampleStep = Math.max(1, Math.floor(pixels.length / 400));
-  let sampleCount = 0;
-  for (let i = 0; i < pixels.length; i += sampleStep * 4) {
-    totalBrightness += pixels[i] + pixels[i + 1] + pixels[i + 2];
-    sampleCount++;
-  }
-  const avgBrightness = totalBrightness / (sampleCount * 3);
-  if (avgBrightness < 5) {
-    console.warn(`[wos:detector] Warning: input frame appears black/blank (avg brightness: ${avgBrightness.toFixed(1)}/255)`);
-  }
+  // Serialize ONNX session execution so concurrent callers never contend
+  const results = await enqueueInference(() => {
+    const inputTensor = new ort.Tensor('float32', inputArray, [1, 3, inferH, inferW]);
+    return session.run({ [session.inputNames[0]]: inputTensor });
+  });
 
-  const inputTensor = new ort.Tensor('float32', inputArray, [1, 3, INPUT_SIZE, INPUT_SIZE]);
-
-  // Run inference
-  const inputName = session.inputNames[0];
-  const results = await session.run({ [inputName]: inputTensor });
-
-  // Parse SCRFD outputs — the model outputs score maps and bbox/landmark regressions
-  // at 3 stride levels (8, 16, 32)
-  const detections = parseSCRFDOutputs(results, scale, padX, padY, originalWidth, originalHeight);
-
-  // Apply NMS
-  const finalDetections = nms(detections, NMS_THRESHOLD);
-  console.log(
-    `[wos:detector] SCRFD detected ${finalDetections.length} face(s) in frame (${originalWidth}×${originalHeight}): ` +
-    (finalDetections.map(f => `score=${f.score.toFixed(2)} [${f.bbox.map(Math.round).join(',')}]`).join('; ') || 'no faces')
+  const detections = parseSCRFDOutputs(
+    results,
+    scale,
+    padX,
+    padY,
+    originalWidth,
+    originalHeight,
+    inferW,
+    inferH
   );
 
-  return finalDetections;
+  return nms(detections, NMS_THRESHOLD);
 }
 
 /**
  * Parse SCRFD-500M model outputs into detections.
- * SCRFD-500M outputs 9 tensors: 3 score maps, 3 bbox maps, 3 landmark maps
- * at strides [8, 16, 32].
  */
-function parseSCRFDOutputs(outputs, scale, padX, padY, origW, origH) {
+function parseSCRFDOutputs(outputs, scale, padX, padY, origW, origH, inferW, inferH) {
   const strides = [8, 16, 32];
   const detections = [];
   const outputNames = Object.keys(outputs);
 
-  // SCRFD-500M output naming: score_8, score_16, score_32, bbox_8, bbox_16, bbox_32, kps_8, kps_16, kps_32
-  // Or indexed outputs depending on model export
   for (let si = 0; si < strides.length; si++) {
     const stride = strides[si];
-    const featH = Math.ceil(INPUT_SIZE / stride);
-    const featW = Math.ceil(INPUT_SIZE / stride);
+    const featH = Math.ceil(inferH / stride);
+    const featW = Math.ceil(inferW / stride);
 
     // Find the score, bbox, and kps tensors for this stride
     let scoreData, bboxData, kpsData;

@@ -10,7 +10,7 @@
 
 **WhosOnScreen** is a lightweight Chrome (MV3) extension that brings **X-Ray-style actor identification** to **Netflix, JioHotstar, Prime Video, YouTube, and any HTML5 video player**.
 
-Press `Alt+W` / `⌥W` or tap the floating **X-Ray** pill → the current frame is scanned, faces are matched against the title's cast, and a native dark-glass panel shows who's in the scene, with bios, filmography, and IMDb/TMDB links.
+Press `Alt+W` / `⌥W` or click **Cast** on a video. The compact **Scene** panel shows the source of each result. Switch to **Full cast** to search by actor or character, then select a profile to see biographies, credits, and IMDb or TMDB links.
 
 ---
 
@@ -33,46 +33,28 @@ Press `Alt+W` / `⌥W` or tap the floating **X-Ray** pill → the current frame 
 
 ## 🎥 Demo
 
-> Tip for contributors: drop a 10–20s screen recording here (`docs/demo.gif`) showing `Alt+W` on a trailer + the panel + a song ID.
-
-```
-Alt+W  →  frame scan  →  “In This Scene”  →  actor detail  →  “What song is this?”
-```
+Without a TMDB token, open the panel, select the search icon if a title is already loaded, and try **Panchayat**. Open **Full cast**, filter by character, select a profile and press `Esc` to return to the filtered list. Face matching requires a readable video frame and usable cast headshots.
 
 ---
 
 ## ✨ Features
 
-### ⚡ Zero-friction triggers
-- **Hotkeys**: `Alt + W` (Win/Linux), `⌥W` / `⇧⌘W` (Mac) via capture-phase listeners
-- **Floating X-Ray pill**: docks to the active player (`≥280×150`), auto-fades after 2.2s idle, re-anchors on scroll/resize, works in fullscreen
-- **Auto-open on pause** (optional footer toggle): opens X-Ray when a long video is paused
-
-### 🎯 Honest confidence tiers
-| Tier | Header | Badge | Meaning |
-| :--- | :--- | :--- | :--- |
-| **High** | `IN THIS SCENE` | `ON SCREEN` | Face matched on camera (SCRFD + ArcFace, similarity + margin) |
-| **Medium** | `SPEAKING IN SCENE` | `SPEAKING` / `IN SCENE` | Character matched from dialogue captions |
-| **Fallback** | `MAIN CAST & LEADS` | `TOP BILLED` | No visual confirmation — scenery, DRM block, or capture failure |
-
-A status line under the header always explains *why* you're seeing a result (e.g. “2 faces matched on camera”, “Matched from dialogue captions”, “Frame access is restricted”).
+- The floating **Cast** button appears on video players at least 280 × 150 pixels and fades after inactivity.
+- **Scene** shows face matches, possible matches, dialogue clues or top-billed cast. “Top billed” describes billing order and gives no evidence that an actor is visible.
+- Use the refresh button to rescan a frame. Open the sliders button for settings, including optional opening when you pause.
+- The panel supports keyboard navigation and reduced motion. With focus inside the panel, `Esc` dismisses title search, steps back from a profile or full cast, then closes the panel.
+- When lead headshots are ready, matching can start while the remaining cast is indexed. Concurrent title lookups share a request. Pause and seek events supersede stale scans.
 
 ### 🧠 On-device face pipeline
 - **SCRFD-500M** detection (boxes + 5-point landmarks) → **ArcFace** 112×112 alignment → **512-d embeddings**
 - Runs in an isolated **offscreen document** on the **WASM** backend (no GPU required)
 - Cast index is keyed by **title + TMDB media/episode**, cached in **IndexedDB (14-day TTL)**
-- Frames travel as bounded **480×360 JPEG data URLs** (JSON-safe for MV3 messaging)
+- Frames travel as bounded **384×216 JPEG data URLs** (JSON-safe for MV3 messaging)
 - Duplicate broadcasts are de-duplicated; stale title indexes are rejected
 
-### 🎨 Native X-Ray UI
-- Dark-glass right-edge panel, Shadow-DOM isolated, keyboard accessible (`Esc`, focus trap, ARIA live regions)
-- Actor detail view: large portrait, age/birthplace, biography, “Known For”, IMDb/TMDB/Wiki links
-- Inline title correction (`✎`), full-cast view, frame re-scan, responsive + reduced-motion support
-
 ### 🎵 Music in the scene
-- “What song is this?” records a short tab sample **only when you press it** and sends it to **AudD**
-- Requires your own **AudD API token** (Settings) — otherwise the feature stays disabled and uploads nothing
-- MediaSession metadata is gated so movie titles aren't mistaken for songs; results are cached per origin + title + timestamp
+
+“What song is this?” requests a short tab audio sample and sends an audio fingerprint to AcoustID. The extension can also display music metadata supplied by the player. Results are cached per origin, title and timestamp.
 
 ---
 
@@ -80,10 +62,10 @@ A status line under the header always explains *why* you're seeing a result (e.g
 
 ```mermaid
 flowchart LR
-    V[Video frame<br/>≤ 480×360 JPEG] --> D[SCRFD-500M<br/>detect + landmarks]
+    V[Video frame<br/>≤ 384×216 JPEG] --> D[SCRFD-500M<br/>detect + landmarks]
     D --> A[ArcFace align<br/>112×112 + embed 512-d]
     A --> M{Match cast index<br/>title + episode key}
-    M -- high --> H[In This Scene<br/>On Screen]
+    M -- high --> H[Face matches]
     M -- weak --> L[Possible match<br/>verify + rescan]
     D -- no frame / DRM --> S[Dialogue captions<br/>Speaking / In Scene]
     S -- none --> T[Top Billed<br/>honest fallback]
@@ -131,7 +113,7 @@ Optional sanity checks:
 
 ```bash
 npm run check   # syntax-check all source files
-npm test        # pure-logic smoke tests (matcher + cache normalization)
+npm test        # matcher, caching, frame capture and panel tests
 ```
 
 Load in Chrome:
@@ -146,13 +128,12 @@ Load in Chrome:
 
 ## ⚙️ Settings
 
-Open via the ⚙️ button in the panel header or `chrome://extensions` → **Details** → **Extension options**:
+Use the sliders button in the panel header or open **Details → Extension options** at `chrome://extensions`.
 
 | Setting | Purpose |
 | :--- | :--- |
 | **TMDB API token** | Full catalog search + bios/filmography (v4 Read Access Token recommended; legacy key also works) |
-| **AudD API token** | Enables “What song is this?” (no token → no recording/upload) |
-| **Auto-pause** | Auto-open X-Ray on long-video pause |
+| **Open on pause** | Open the panel when you pause a long video |
 | **Clear cached data** | Purges metadata + music + face-embedding caches |
 
 ---
@@ -160,7 +141,7 @@ Open via the ⚙️ button in the panel header or `chrome://extensions` → **De
 ## 🔒 Privacy
 
 - **Local-first**: frames are processed on-device; cast embeddings stay in extension-origin IndexedDB.
-- **Opt-in audio**: tab audio is captured only after you press “What song is this?”, and only if an AudD token is configured.
+- **Opt-in audio**: tab audio is captured only after you press “What song is this?”, and a fingerprint is sent to AcoustID.
 - **No analytics**: no tracking, no remote logging.
 - **Keys stay local**: tokens live in `chrome.storage.local` and can be wiped from Settings.
 
@@ -173,8 +154,8 @@ Open via the ⚙️ button in the panel header or `chrome://extensions` → **De
 | `npm run build` | Production build → `dist/` (requires models + ORT assets) |
 | `npm run dev` | Watch mode rebuild |
 | `npm run download-models` | Fetch pinned ONNX models with checksum verification |
-| `npm run check` | Node syntax check (24 source files) |
-| `npm test` | Matcher + cache smoke tests |
+| `npm run check` | Node syntax check |
+| `npm test` | Matcher, cache, player, frame and overlay regression tests |
 
 ---
 
@@ -183,9 +164,9 @@ Open via the ⚙️ button in the panel header or `chrome://extensions` → **De
 - Hardened ONNX path: JSON-safe JPEG transport, WASM CSP, Chrome 120+ baseline
 - IndexedDB cast cache + title/media/episode index keys + stale-index guards
 - Duplicate-inference suppression across content ↔ worker ↔ offscreen
-- Real Settings page (TMDB / AudD / auto-pause / cache purge)
+- Real Settings page (TMDB / open on pause / clear cache)
 - Accessibility: focus trap, ARIA live status, keyboard cards, reduced-motion
-- Music fixes: MediaSession gating, token pre-check, timeouts, no echo loopback
+- Music fixes: MediaSession gating, timeouts, no echo loopback
 - Build diet: ships only the WASM runtime it uses (~73 MB → ~29 MB unpacked)
 - Docs + `check`/`test` scripts for contributors
 

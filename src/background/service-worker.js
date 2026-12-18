@@ -27,7 +27,7 @@ function makeTitleKey(title, castData = null, season = null, episode = null) {
 chrome.storage.onChanged.addListener((changes, areaName) => {
   if (areaName === 'local' && changes.tmdbApiKey) {
     tmdb.invalidateMemory();
-    tmdb.clearPersistentCache().catch(() => {});
+    tmdb.clearPersistentCache().catch(() => { });
   }
 });
 
@@ -133,26 +133,23 @@ async function triggerCastIndexing(titleKey, castList, tabId = null) {
       })),
     });
 
-    if (response?.ok) {
-      console.log(
-        `[wos] Cast index: ${response.indexed}/${response.total} actors` +
-        (response.fromCache ? ' (from cache)' : '')
-      );
-    }
+    if (!response?.ok) throw new Error(response?.error || 'No index response');
+
   } catch (err) {
     console.warn('[wos] Cast indexing failed (non-fatal):', err.message);
+    if (tabId) chrome.tabs.sendMessage(tabId, { type: MSG.CAST_INDEXED, titleKey, indexed: 0 }).catch(() => {});
   }
 }
 
 // ─── Main Click Trigger ──────────────────────────────────────────────────────
 
 chrome.tabs.onRemoved.addListener((tabId) => {
-  setState(tabId, 'idle').catch(() => {});
+  setState(tabId, 'idle').catch(() => { });
 });
 
 chrome.tabs.onUpdated.addListener((tabId, changeInfo) => {
   if (changeInfo.status === 'loading') {
-    setState(tabId, 'idle').catch(() => {});
+    setState(tabId, 'idle').catch(() => { });
   }
 });
 
@@ -165,7 +162,7 @@ chrome.action.onClicked.addListener(async (tab) => {
   if (state === 'displaying') {
     try {
       await chrome.tabs.sendMessage(tab.id, { type: MSG.HIDE_OVERLAY });
-    } catch (_) {}
+    } catch (_) { }
     await setState(tab.id, 'idle');
     return;
   }
@@ -183,42 +180,36 @@ chrome.action.onClicked.addListener(async (tab) => {
         type: MSG.UPDATE_RESULTS,
         error: err.message || 'Could not identify title.',
       });
-    } catch (_) {}
+    } catch (_) { }
     await setState(tab.id, 'idle');
   }
 });
 
 // ─── Pipeline Execution ──────────────────────────────────────────────────────
 
-async function runPipeline(tab) {
-  // 1. Ensure content script is ready
-  await ensureContentScript(tab.id);
+async function runPipeline(tab, preloadedTitleInfo = null) {
+  let titleResponse = preloadedTitleInfo;
 
-  // 2. Show overlay in loading state
-  await chrome.tabs.sendMessage(tab.id, { type: MSG.SHOW_OVERLAY });
-
-  // 3. Ask content script to detect current title
-  let titleResponse = null;
-  try {
-    titleResponse = await chrome.tabs.sendMessage(tab.id, { type: MSG.GET_TITLE });
-  } catch (err) {
-    console.warn('[wos] Title detection message failed:', err);
+  // When invoked from content script, title info is already included — skip 3 IPC hops.
+  if (!titleResponse) {
+    await ensureContentScript(tab.id);
+    await chrome.tabs.sendMessage(tab.id, { type: MSG.SHOW_OVERLAY });
+    try {
+      titleResponse = await chrome.tabs.sendMessage(tab.id, { type: MSG.GET_TITLE });
+    } catch (err) {
+      console.warn('[wos] Title detection message failed:', err);
+    }
   }
 
   const detectedTitle = titleResponse?.title || null;
   const isNonMovie = !!titleResponse?.isNonMovieContent;
   let castData = null;
 
-  // Prime the local models while metadata is loading. This removes model
-  // startup from the first visible scene scan without delaying the drawer.
+  // Prime offscreen WASM + ONNX models concurrently with TMDB metadata lookup
   if (detectedTitle && !isNonMovie) {
     ensureOffscreen().catch((err) => {
       console.warn('[wos] Could not pre-warm scene matching:', err.message);
     });
-  }
-
-  // 4. Fetch cast only if detected title is film/TV content
-  if (detectedTitle && !isNonMovie) {
     try {
       castData = await tmdb.getCastForTitle(
         detectedTitle,
@@ -240,33 +231,26 @@ async function runPipeline(tab) {
     await setState(tab.id, 'displaying');
     await chrome.tabs.sendMessage(tab.id, {
       type: MSG.UPDATE_RESULTS,
+      generation: titleResponse?.generation,
       needsManualSearch: true,
       needsApiKey: await tmdb.needsApiKey(),
       isNonMovieContent: isNonMovie,
       detectedTitle: detectedTitle || null,
       matches: [],
       fullCast: [],
-      popularSuggestions: [
-        'Oppenheimer',
-        'Inception',
-        'The Night Manager',
-        'Panchayat',
-        'Stranger Things',
-        'Shōgun',
-      ],
+      popularSuggestions: ['Panchayat', 'Mirzapur', 'The Night Manager', 'Aarya'],
       videoInfo: titleResponse?.videoInfo || null,
     });
     return;
   }
 
-  // 5. Trigger ONNX cast indexing (non-blocking — starts in background)
+  // Compute the same gallery key for lookup, indexing and scan requests.
   const titleKey = makeTitleKey(
     castData?.title || detectedTitle,
     castData,
     titleResponse?.season,
     titleResponse?.episode
   );
-  triggerCastIndexing(titleKey, fullCast, tab.id);
 
   // Accurate matching for actors who appear and speak in this scene:
   const dialogueText = titleResponse?.videoInfo?.recentDialogue || titleResponse?.videoInfo?.subtitleCue || '';
@@ -299,6 +283,7 @@ async function runPipeline(tab) {
   await setState(tab.id, 'displaying');
   await chrome.tabs.sendMessage(tab.id, {
     type: MSG.UPDATE_RESULTS,
+    generation: titleResponse?.generation,
     matches: onScreenActors,
     mode: sceneMode,
     confidence: sceneMode === 'dialogue_match'
@@ -312,8 +297,10 @@ async function runPipeline(tab) {
     season: titleResponse?.season || null,
     episode: titleResponse?.episode || null,
     videoInfo: titleResponse?.videoInfo || null,
-    onnxReady: false, // Content script will get notified once indexing completes
+    onnxReady: false,
   });
+  // A warm gallery can notify immediately. Deliver the title key first.
+  triggerCastIndexing(titleKey, fullCast, tab.id);
 }
 
 // ─── Content Script Injection ────────────────────────────────────────────────
@@ -354,8 +341,44 @@ async function ensureContentScript(tabId) {
 // ─── Runtime Message Handlers ────────────────────────────────────────────────
 
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
+  if (message.type === MSG.OPEN_SETTINGS) {
+    chrome.runtime.openOptionsPage().then(() => sendResponse({ ok: true }), () => sendResponse({ ok: false }));
+    return true;
+  }
+
   if (message.type === MSG.HIDE_OVERLAY || message.type === MSG.RESET_STATE) {
     setState(sender.tab?.id, 'idle');
+    sendResponse({ ok: true });
+    return true;
+  }
+
+  if (message.type === MSG.PREWARM) {
+    const tabId = sender.tab?.id || null;
+    const titleInfo = message.titleInfo;
+    if (titleInfo?.title && !titleInfo.isNonMovieContent) {
+      (async () => {
+        try {
+          ensureOffscreen().catch(() => {});
+          const castData = await tmdb.getCastForTitle(
+            titleInfo.title,
+            titleInfo.year,
+            titleInfo.type,
+            titleInfo.season,
+            titleInfo.episode
+          );
+          const fullCast = castData?.cast || [];
+          if (fullCast.length > 0) {
+            const titleKey = makeTitleKey(
+              castData?.title || titleInfo.title,
+              castData,
+              titleInfo.season,
+              titleInfo.episode
+            );
+            await triggerCastIndexing(titleKey, fullCast, tabId);
+          }
+        } catch (_) {}
+      })();
+    }
     sendResponse({ ok: true });
     return true;
   }
@@ -372,7 +395,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     (async () => {
       try {
         await setState(tabId, 'capturing');
-        await runPipeline({ id: tabId, url: sender.tab.url });
+        await runPipeline({ id: tabId, url: sender.tab.url }, message.titleInfo || null);
         sendResponse({ ok: true });
       } catch (err) {
         console.error('[wos] request-identify error:', err);
@@ -381,7 +404,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
             type: MSG.UPDATE_RESULTS,
             error: err.message || 'Could not identify title.',
           });
-        } catch (_) {}
+        } catch (_) { }
         await setState(tabId, 'idle');
         sendResponse({ ok: false, error: err.message || 'Could not identify title.' });
       }
@@ -398,9 +421,6 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
 
         // Trigger indexing for the searched title too
         const titleKey = makeTitleKey(castData?.title || message.title, castData);
-        if (fullCast.length > 0) {
-          triggerCastIndexing(titleKey, fullCast, sender.tab?.id || null);
-        }
 
         sendResponse({
           ok: true,
@@ -418,6 +438,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
             needsApiKey: needsKey && fullCast.length === 0,
           },
         });
+        if (fullCast.length) triggerCastIndexing(titleKey, fullCast, sender.tab?.id);
       } catch (err) {
         sendResponse({ ok: false, error: err.message });
       }
@@ -501,7 +522,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   // When offscreen document finishes indexing cast headshots, notify the tab
   // that requested the index rather than whichever tab happens to be active.
   if (message.type === MSG.INDEX_CAST_DONE) {
-    console.log(`[wos:bg] Cast indexing ready for "${message.titleKey}" (${message.indexed}/${message.total} actors)`);
+    console.log(`[wos:bg] Cast indexing ready for "${message.titleKey}" (${message.indexed}/${message.total} actors${message.partial ? ', priority tier' : ''})`);
     const targetTabId = Number.isInteger(message.tabId) ? message.tabId : sender.tab?.id;
     if (targetTabId) {
       chrome.tabs.sendMessage(targetTabId, {
@@ -509,7 +530,8 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         titleKey: message.titleKey,
         indexed: message.indexed,
         total: message.total,
-      }).catch(() => {});
+        partial: !!message.partial,
+      }).catch(() => { });
     }
     sendResponse({ ok: true });
     return true;
@@ -518,7 +540,8 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   if (message.type === MSG.CLEAR_CAST_CACHE) {
     (async () => {
       try {
-        await ensureOffscreen();
+        tmdb.invalidateMemory();
+        await Promise.all([tmdb.clearPersistentCache(), ensureOffscreen()]);
         sendResponse(await chrome.runtime.sendMessage({ type: MSG.CLEAR_CAST_CACHE }));
       } catch (err) {
         sendResponse({ ok: false, error: err.message });
@@ -560,7 +583,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
                 if (msg.includes('activeTab') || msg.includes('invoked')) {
                   reject(new Error("Please click the extension icon in your browser toolbar to allow audio capture on this tab."));
                 } else {
-                  reject(new Error(msg));
+                  reject(new Error(msg || 'Failed to get tab audio stream'));
                 }
               } else if (!streamId) {
                 reject(new Error('No audio stream ID returned'));
@@ -572,6 +595,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         });
 
         // 2. Delegate recording and AcoustID querying to the offscreen document.
+        //    No user API token needed — AcoustID is free.
         const result = await chrome.runtime.sendMessage({
           type: MSG.RECORD_AND_IDENTIFY_SONG,
           streamId,

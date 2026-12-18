@@ -40,8 +40,9 @@ async function clearCache() {
       (key) => key.startsWith('wos_cache_') || key.startsWith('wos_cast_') || key.startsWith('wos_mc_')
     );
     if (cacheKeys.length) await chrome.storage.local.remove(cacheKeys);
-    await chrome.runtime.sendMessage({ type: MSG.CLEAR_CAST_CACHE });
-    showStatus(cacheKeys.length ? `Cleared ${cacheKeys.length} cached entries.` : 'No cached data to clear.');
+    const result = await chrome.runtime.sendMessage({ type: MSG.CLEAR_CAST_CACHE });
+    if (!result?.ok) throw new Error(result?.error || 'Please try again.');
+    showStatus('Cache cleared.');
   } catch (error) {
     showStatus(`Could not clear cached data: ${error.message}`, true);
   } finally {
@@ -49,6 +50,23 @@ async function clearCache() {
   }
 }
 
-saveButton.addEventListener('click', saveSettings);
+const reveal = document.getElementById('reveal');
+reveal.addEventListener('click', () => {
+  const show = tmdbInput.type === 'password';
+  tmdbInput.type = show ? 'text' : 'password';
+  reveal.textContent = show ? 'Hide' : 'Show';
+  reveal.setAttribute('aria-pressed', String(show));
+});
+if (/mac/i.test(navigator.userAgentData?.platform || navigator.platform)) {
+  document.getElementById('modifier').textContent = '⌥';
+}
+document.querySelector('form').addEventListener('submit', (event) => {
+  event.preventDefault();
+  saveSettings();
+});
+document.querySelector('form').addEventListener('input', () => {
+  status.style.color = '';
+  status.textContent = 'Unsaved changes';
+});
 clearButton.addEventListener('click', clearCache);
 loadSettings().catch((error) => showStatus(`Could not load settings: ${error.message}`, true));

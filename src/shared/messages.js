@@ -10,6 +10,7 @@ export const MSG = {
   HIDE_OVERLAY:       'wos:hide-overlay',
   UPDATE_RESULTS:     'wos:update-results',
   SEARCH_TITLE:       'wos:search-title',
+  OPEN_SETTINGS:      'wos:open-settings',
   SAVE_API_KEY:       'wos:save-api-key',
   RESET_STATE:        'wos:reset-state',
   GET_PERSON_DETAILS: 'wos:get-person-details',
@@ -19,6 +20,7 @@ export const MSG = {
   // ─── Content Script → Service Worker ───
   TITLE_DETECTED:   'wos:title-detected',
   REQUEST_IDENTIFY: 'wos:request-identify',
+  PREWARM:          'wos:prewarm',
   IDENTIFY_SONG:    'wos:identify-song',
 
   // ─── Service Worker → Offscreen ───

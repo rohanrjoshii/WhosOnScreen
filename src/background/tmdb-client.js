@@ -734,6 +734,7 @@ const DEMO_PERSONS = {
 export class TMDBClient {
   constructor() {
     this._titleCache = new Map();
+    this._pendingTitles = new Map();
     this._personCache = new Map();
     this._cachedKey = null;
   }
@@ -753,6 +754,7 @@ export class TMDBClient {
   invalidateMemory() {
     this._cachedKey = null;
     this._titleCache.clear();
+    this._pendingTitles.clear();
     this._personCache.clear();
   }
 
@@ -764,6 +766,7 @@ export class TMDBClient {
     const cleaned = (key || '').trim();
     this._cachedKey = cleaned;
     this._titleCache.clear();
+    this._pendingTitles.clear();
     this._personCache.clear();
     await persistentCache.clear();
     await chrome.storage.local.set({ tmdbApiKey: cleaned });
@@ -787,6 +790,18 @@ export class TMDBClient {
       return this._titleCache.get(cacheKey);
     }
 
+    // Prewarming and opening the panel may race on a cold cache.
+    if (this._pendingTitles.has(cacheKey)) return this._pendingTitles.get(cacheKey);
+    const lookup = this._loadCast(cacheKey, normalized, year, type, season, episode);
+    this._pendingTitles.set(cacheKey, lookup);
+    try {
+      return await lookup;
+    } finally {
+      if (this._pendingTitles.get(cacheKey) === lookup) this._pendingTitles.delete(cacheKey);
+    }
+  }
+
+  async _loadCast(cacheKey, normalized, year, type, season, episode) {
     try {
       const persisted = await persistentCache.get('cast_' + cacheKey);
       if (persisted) {

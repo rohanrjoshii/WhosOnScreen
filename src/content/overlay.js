@@ -1,25 +1,10 @@
-/**
- * WhosOnScreen – Overlay Component (Prime Video X-Ray Inspired)
- *
- * Strict Design:
- *  - One primary list: "IN THIS SCENE"
- *  - Strong name hierarchy (actor name bold white, character quiet)
- *  - Almost zero badges in main view (no TOP BILLED, no CHILD ACTOR, no LED/confidence bars)
- *  - Detail view opens only when clicking an actor
- *  - Full cast accessible via quiet "Full Cast →" link
- *  - Dark, flat, calm, lots of breathing room
- *  - Quiet optional music row
- *  - Footer: just brand + shortcut
- */
-
 import overlayStyles from './overlay.css';
 import { MSG } from '../shared/messages.js';
 import { detectNowPlaying } from './now-playing.js';
 import { musicCache } from '../shared/music-cache.js';
 import { getActiveVideoElement } from './video-tracker.js';
 
-const CLOSE_SVG = `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>`;
-const SEARCH_SVG = `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>`;
+import { icon } from './icons.js';
 
 export class WOSOverlay {
   constructor() {
@@ -29,7 +14,9 @@ export class WOSOverlay {
     this.content = null;
     this.closeBtn = null;
     this.searchToggleBtn = null;
+    this.rescanBtn = null;
     this.titleText = null;
+    this.episodeEyebrow = null;
     this.searchBar = null;
     this.searchInput = null;
 
@@ -42,6 +29,7 @@ export class WOSOverlay {
     this.state = 'hidden';
     this.currentView = 'onscreen'; // 'onscreen' | 'fullcast' | 'detail'
     this.previousListView = 'onscreen';
+    this._navDirection = 'none'; // 'forward' | 'back' | 'none'
 
     this._matches = [];
     this._fullCast = [];
@@ -50,6 +38,12 @@ export class WOSOverlay {
     this._episode = null;
     this._selectedPerson = null;
     this._personDetails = null;
+    this._personCache = new Map();
+    this._personPrefetchInFlight = new Map();
+    this._castFilter = '';
+    this._generation = 0;
+    this._indexingInProgress = false;
+    this._lastRenderSignature = '';
     this._videoTime = null;
     this._isDrmBlocked = false;
     this._needsApiKey = false;
@@ -66,7 +60,7 @@ export class WOSOverlay {
     this.host = document.createElement('wos-overlay');
     this.host.setAttribute('popover', 'manual');
     this.host.style.cssText =
-      'all: initial; position: fixed; top: 0; left: 0; width: 0; height: 0; margin: 0; padding: 0; border: 0; z-index: 2147483647; pointer-events: none;';
+      'all: initial; position: fixed; top: 0; left: 0; width: 0; height: 0; overflow: visible; margin: 0; padding: 0; border: 0; z-index: 2147483647; pointer-events: none;';
     document.documentElement.appendChild(this.host);
 
     this.shadow = this.host.attachShadow({ mode: 'closed' });
@@ -97,6 +91,8 @@ export class WOSOverlay {
   }
 
   unmount() {
+    this._generation++;
+    this.state = 'hidden';
     try { this.host?.hidePopover?.(); } catch (_) { }
     this._stopNowPlayingPolling();
     if (this._fullscreenHandler) {
@@ -126,8 +122,7 @@ export class WOSOverlay {
     this.panel.setAttribute('aria-hidden', 'false');
     this.panel.classList.add('wos-visible');
     try { this.host.showPopover?.(); } catch (_) { }
-    this.state = 'loading';
-    this._renderLoading();
+    this.setLoading('Finding title…');
     this._startNowPlayingPolling();
     requestAnimationFrame(() => this.closeBtn?.focus({ preventScroll: true }));
   }
@@ -139,6 +134,7 @@ export class WOSOverlay {
     try { this.host.hidePopover?.(); } catch (_) { }
     this.panel.setAttribute('aria-hidden', 'true');
     this.panel.inert = true;
+    this._generation++;
     this.state = 'hidden';
     this._stopNowPlayingPolling();
     this._selectedPerson = null;
@@ -153,17 +149,46 @@ export class WOSOverlay {
   }
 
   setLoading(title) {
+    this._generation++;
+    this._lastNowPlaying = null;
+    this._updateMusicRow();
     this.state = 'loading';
-    this.content?.setAttribute('aria-busy', 'true');
-    if (title && this.titleText) {
-      this.titleText.textContent = title;
-    }
+    this.currentView = 'onscreen';
+    this._lastRenderSignature = '';
+    this._fullCast = [];
+    this._matches = [];
+    this._title = '';
+    this._castFilter = '';
+    this._indexTitleKey = null;
+    this._indexingInProgress = false;
+    this._videoTime = null;
+    this._toggleSearchBar(false);
+    this.titleText.textContent = title;
+    this.titleText.title = '';
+    this.heading.hidden = false;
+    this.episodeEyebrow.hidden = this.tabs.hidden = this.rescanBtn.hidden = true;
+    this.searchToggleBtn.disabled = true;
     this._renderLoading();
+  }
+
+  setIndexingStatus(ready) {
+    this._indexingInProgress = !ready;
+    if (this.state === 'results' && this.currentView === 'onscreen') this._updateSceneHeaderStatus();
+  }
+
+  setRescanning(spinning) {
+    this.rescanBtn.disabled = spinning;
+    this.rescanBtn.classList.toggle('wos-spinning', spinning);
   }
 
   updateVideoTime(videoInfo) {
     if (!videoInfo) return;
     this._videoTime = videoInfo;
+    const episode = this._season && this._episode ? `S${this._season} · E${this._episode}` : '';
+    const clock = videoInfo.formattedTime;
+    const label = [episode, clock].filter(Boolean).join('   /   ');
+    if (this.episodeEyebrow.textContent !== label) this.episodeEyebrow.textContent = label;
+    this.episodeEyebrow.hidden = !label;
   }
 
   setResults(data, fullCast, title) {
@@ -181,6 +206,11 @@ export class WOSOverlay {
       this._popularSuggestions = data.popularSuggestions || [];
       this._durationMs = data.durationMs || null;
       this._mode = data.mode || null;
+      if (typeof data.onnxReady === 'boolean') {
+        this._indexingInProgress = !data.onnxReady && this._fullCast.length > 0;
+      } else if (this._mode === 'face_detected') {
+        this._indexingInProgress = false;
+      }
       if (data.videoInfo) {
         this.updateVideoTime(data.videoInfo);
       }
@@ -204,14 +234,17 @@ export class WOSOverlay {
       }));
     }
 
-    if (this.titleText) {
-      this.titleText.textContent = this._title || (this._needsManualSearch ? "Who's On Screen" : "X-Ray");
-      this.titleText.title = this._title || '';
-    }
+    this.titleText.textContent = this._title;
+    this.titleText.title = this._title;
+    this.heading.hidden = !this._fullCast.length;
+    this.searchToggleBtn.disabled = false;
+    this.searchToggleBtn.hidden = !this._fullCast.length;
+    this.updateVideoTime(this._videoTime || {});
 
     this.state = 'results';
     this.currentView = 'onscreen';
     this.previousListView = 'onscreen';
+    this._navDirection = 'none';
     this._selectedPerson = null;
     this._personDetails = null;
 
@@ -221,12 +254,13 @@ export class WOSOverlay {
 
   setError(message) {
     this.state = 'error';
-    if (this.titleText) this.titleText.textContent = "Who's On Screen";
-    this.content?.setAttribute('aria-busy', 'false');
+    this.heading.hidden = this.tabs.hidden = this.rescanBtn.hidden = true;
+    this.searchToggleBtn.disabled = false;
+    this.searchToggleBtn.hidden = true;
+    this.content.setAttribute('aria-busy', 'false');
     this._renderError(message);
+    this.content.querySelector('button')?.focus({ preventScroll: true });
   }
-
-  // ─── Build Panel Structure ────────────────────────────────────────────────
 
   _buildPanel() {
     const panel = document.createElement('div');
@@ -238,94 +272,77 @@ export class WOSOverlay {
     panel.setAttribute('aria-hidden', 'true');
     panel.inert = true;
 
-    // Header: [ Title               ✕ ]
-    const header = document.createElement('div');
-    header.className = 'wos-header';
-
-    const titleWrap = document.createElement('div');
-    titleWrap.className = 'wos-header-title-wrap';
-
-    this.titleText = document.createElement('span');
-    this.titleText.className = 'wos-title-text';
-    this.titleText.textContent = "Who's On Screen";
-
-    this.searchToggleBtn = document.createElement('button');
-    this.searchToggleBtn.type = 'button';
-    this.searchToggleBtn.className = 'wos-search-toggle';
-    this.searchToggleBtn.setAttribute('aria-label', 'Search or change title');
-    this.searchToggleBtn.title = 'Change title';
-    this.searchToggleBtn.innerHTML = SEARCH_SVG;
-    this.searchToggleBtn.addEventListener('click', (e) => {
-      e.stopPropagation();
-      this._toggleSearchBar();
-    });
-
-    titleWrap.append(this.titleText, this.searchToggleBtn);
-    titleWrap.addEventListener('click', () => this._toggleSearchBar());
-
-    const closeBtn = document.createElement('button');
-    closeBtn.type = 'button';
-    closeBtn.className = 'wos-close-btn';
-    closeBtn.setAttribute('aria-label', 'Close');
-    closeBtn.title = 'Close';
-    closeBtn.innerHTML = CLOSE_SVG;
-    this.closeBtn = closeBtn;
-    closeBtn.addEventListener('click', () => {
+    panel.innerHTML = `
+      <header class="wos-header">
+        <div class="wos-wordmark">${icon('scan', 23)} WhosOnScreen</div>
+        <button class="wos-icon-btn" aria-label="Change title" title="Change title" aria-expanded="false">${icon('search')}</button>
+        <button class="wos-icon-btn wos-settings" aria-label="Open settings" title="Settings">${icon('settings')}</button>
+        <button class="wos-icon-btn wos-close-btn" aria-label="Close" title="Close (Esc)">${icon('close', 20)}</button>
+      </header>
+      <div class="wos-heading">
+        <h1 class="wos-title-text"></h1><span class="wos-episode-eyebrow" hidden></span>
+      </div>
+      <form class="wos-search-bar" hidden>
+        <input type="search" class="wos-search-input" required aria-label="Movie or show title" placeholder="Movie or show title" />
+        <button class="wos-search-submit">Find</button>
+      </form>
+      <nav aria-label="Cast views" hidden>
+        <button data-view="onscreen">Scene</button>
+        <button data-view="fullcast">Full cast <span></span></button>
+        <button class="wos-icon-btn" aria-label="Rescan current frame" title="Rescan current frame">${icon('refresh', 16)}</button>
+      </nav>
+      <div class="wos-content" aria-live="polite"></div>
+      <footer class="wos-footer"><kbd>${/mac/i.test(navigator.userAgentData?.platform || navigator.platform) ? '⌥ W' : 'Alt + W'}</kbd></footer>`;
+    const find = (selector) => panel.querySelector(selector);
+    this.heading = find('.wos-heading');
+    this.titleText = find('h1');
+    this.episodeEyebrow = find('.wos-episode-eyebrow');
+    this.closeBtn = find('.wos-close-btn');
+    this.closeBtn.onclick = () => {
       this.hide();
       chrome.runtime.sendMessage({ type: MSG.HIDE_OVERLAY });
-    });
+    };
+    find('.wos-settings').onclick = () => chrome.runtime.sendMessage({ type: MSG.OPEN_SETTINGS });
+    this.searchToggleBtn = find('header button');
+    this.searchToggleBtn.onclick = () => this._toggleSearchBar();
+    this.searchBar = find('form');
+    this.searchInput = find('input');
+    this.searchBar.onsubmit = (event) => {
+      event.preventDefault();
+      this._handleSearchSubmit();
+    };
+    this.tabs = find('nav');
+    this.rescanBtn = find('nav .wos-icon-btn');
+    this.rescanBtn.onclick = () => this.onRescan?.(true);
+    for (const button of panel.querySelectorAll('[data-view]')) {
+      button.onclick = () => this._switchView(button.dataset.view);
+    }
+    this.content = find('.wos-content');
+    this.footer = find('footer');
 
-    header.append(titleWrap, closeBtn);
-
-    // Inline Search Bar (hidden by default)
-    this.searchBar = document.createElement('div');
-    this.searchBar.className = 'wos-search-bar';
-    this.searchBar.style.display = 'none';
-
-    this.searchInput = document.createElement('input');
-    this.searchInput.className = 'wos-search-input';
-    this.searchInput.type = 'search';
-    this.searchInput.setAttribute('aria-label', 'Search movie or show title');
-    this.searchInput.placeholder = 'Search movie or show…';
-    this.searchInput.addEventListener('keydown', (e) => {
-      if (e.key === 'Enter') this._handleSearchSubmit();
-      if (e.key === 'Escape') this._toggleSearchBar(false);
-    });
-
-    const searchSubmit = document.createElement('button');
-    searchSubmit.type = 'button';
-    searchSubmit.className = 'wos-search-submit';
-    searchSubmit.textContent = 'Find';
-    searchSubmit.addEventListener('click', () => this._handleSearchSubmit());
-
-    this.searchBar.append(this.searchInput, searchSubmit);
-
-    // Scrollable Content Container
-    this.content = document.createElement('div');
-    this.content.className = 'wos-content';
-    this.content.setAttribute('aria-live', 'polite');
-    this.content.setAttribute('aria-busy', 'false');
-
-    // Quiet Minimal Footer: just brand + shortcut
-    const footer = document.createElement('div');
-    footer.className = 'wos-footer';
-
-    const platform = navigator.userAgentData?.platform || navigator.platform || '';
-    const isMac = platform.toLowerCase().includes('mac');
-
-    footer.innerHTML = `
-      <span class="wos-footer-brand">WhosOnScreen</span>
-      <span class="wos-footer-dot">•</span>
-      <span class="wos-footer-shortcut">${isMac ? '⌥W' : 'Alt+W'}</span>
-    `;
-
-    panel.append(header, this.searchBar, this.content, footer);
-
-    // Keyboard focus trap inside panel
+    // Keyboard focus trap + Backspace/Alt+Left back-navigation inside panel
     panel.addEventListener('keydown', (event) => {
+      if (
+        (event.key === 'Backspace' || (event.altKey && event.key === 'ArrowLeft')) &&
+        this.shadow?.activeElement?.tagName !== 'INPUT'
+      ) {
+        if (this.currentView === 'detail') {
+          event.preventDefault();
+          this._selectedPerson = null;
+          this._personDetails = null;
+          this._switchView(this.previousListView);
+          return;
+        }
+        if (this.currentView === 'fullcast') {
+          event.preventDefault();
+          this._switchView('onscreen');
+          return;
+        }
+      }
+
       if (event.key !== 'Tab') return;
       const focusable = Array.from(
-        panel.querySelectorAll('button:not([disabled]), input, a[href]')
+        panel.querySelectorAll('button:not([disabled]), input, a[href], [tabindex="0"]')
       ).filter((el) => el.offsetParent !== null || el === this.shadow?.activeElement);
       if (focusable.length === 0) {
         event.preventDefault();
@@ -348,174 +365,130 @@ export class WOSOverlay {
 
   _toggleSearchBar(forceState) {
     if (!this.searchBar) return;
-    const shouldShow = typeof forceState === 'boolean'
-      ? forceState
-      : this.searchBar.style.display === 'none';
+    const isCurrentlyOpen = !this.searchBar.hidden;
+    const shouldShow = typeof forceState === 'boolean' ? forceState : !isCurrentlyOpen;
 
-    this.searchBar.style.display = shouldShow ? 'flex' : 'none';
+    this.searchBar.hidden = !shouldShow;
+    this.searchToggleBtn.setAttribute('aria-expanded', String(shouldShow));
+    if (!shouldShow && isCurrentlyOpen) this.searchToggleBtn.focus();
+    this.searchToggleBtn?.classList.toggle('wos-active', shouldShow);
     if (shouldShow) {
       this.searchInput.value = this._title || '';
-      setTimeout(() => {
+      requestAnimationFrame(() => {
         this.searchInput.focus();
         this.searchInput.select();
-      }, 50);
+      });
     }
   }
 
   // ─── View Switching ───────────────────────────────────────────────────────
 
-  _switchView(view) {
-    this.currentView = view;
-    if (view !== 'detail') {
-      this.previousListView = view;
+  back() {
+    if (!this.searchBar.hidden) {
+      this._toggleSearchBar(false);
+    } else if (this.currentView === 'detail') {
+      this._switchView(this.previousListView);
+    } else if (this.currentView === 'fullcast') {
+      this._switchView('onscreen');
+    } else {
+      return false;
     }
-    this._renderCurrentView();
+    return true;
   }
 
-  // ─── Render Views ─────────────────────────────────────────────────────────
+  _switchView(view) {
+    const restoring = this.currentView === 'detail';
+    this._selectedPerson = this._personDetails = null;
+    this.currentView = this.previousListView = view;
+    this._lastRenderSignature = '';
+    this._renderCurrentView();
+    this.content.scrollTop = restoring ? this._listScroll : 0;
+    if (restoring) {
+      const row = [...this.content.querySelectorAll('.wos-card')].find(el => el.dataset.key === this._returnKey);
+      row?.focus({ preventScroll: true });
+    } else {
+      this.tabs.querySelector(`[data-view="${view}"]`).focus({ preventScroll: true });
+    }
+    if (view === 'onscreen') this.onRescan?.();
+  }
 
   _renderCurrentView() {
-    this.content.innerHTML = '';
-    this.content?.setAttribute('aria-busy', 'false');
-
-    // 1. Detail View
-    if (this.currentView === 'detail' && this._selectedPerson) {
-      this._renderActorDetail(this._selectedPerson);
-      return;
-    }
-
-    // 2. Manual Search / Unidentified Title View
-    if (this._needsManualSearch || (this._matches.length === 0 && this._fullCast.length === 0)) {
+    this.content.setAttribute('aria-busy', 'false');
+    this.tabs.hidden = !this._fullCast.length || this._needsManualSearch;
+    if (this.tabs.hidden) {
       this._renderManualSearchCard();
-      const musicRow = this._buildQuietMusicRow();
-      if (musicRow) this.content.appendChild(musicRow);
+      return;
+    }
+    const scene = this.currentView === 'onscreen';
+    for (const button of this.tabs.querySelectorAll('[data-view]')) {
+      button.setAttribute('aria-pressed', String(button.dataset.view === this.currentView));
+    }
+    this.tabs.querySelector('span').textContent = this._fullCast.length;
+    this.rescanBtn.hidden = !scene;
+    if (scene) {
+      const sig = JSON.stringify([this._indexTitleKey, this._matches.map(p => [p.id, p.name, p.character, p.matchLabel])]);
+      if (sig !== this._lastRenderSignature) {
+        this._lastRenderSignature = sig;
+        const focused = this.shadow.activeElement;
+        const focusedIndex = [...this.content.querySelectorAll('.wos-card')].indexOf(focused);
+        this.content.innerHTML = '<div class="wos-section-title"></div><div class="wos-cards-list"></div>';
+        const list = this.content.lastElementChild;
+        this._matches.forEach((person, i) => list.append(this._createCard(person, i)));
+        if (focusedIndex >= 0) (list.children[focusedIndex] || list.firstElementChild)?.focus({ preventScroll: true });
+      }
+      this._updateSceneHeaderStatus();
       return;
     }
 
-    // 3. Primary "IN THIS SCENE" View
-    if (this.currentView === 'onscreen') {
-      let list = this._matches && this._matches.length > 0 ? this._matches : [];
-
-      if (list.length === 0 && this._fullCast.length > 0) {
-        list = this._fullCast.slice(0, 3);
-      }
-
-      if (list.length === 0) {
-        this._renderEmptyOnScreen();
-        const musicRow = this._buildQuietMusicRow();
-        if (musicRow) this.content.appendChild(musicRow);
-        return;
-      }
-
-      const listWrapper = document.createElement('div');
-      listWrapper.className = 'wos-list-container';
-
-      const sectionTitle = document.createElement('div');
-      sectionTitle.className = 'wos-section-title';
-
-      const titleSpan = document.createElement('span');
-      titleSpan.className = 'wos-section-title-text';
-      titleSpan.textContent = 'IN THIS SCENE';
-      sectionTitle.appendChild(titleSpan);
-
-      if (this._durationMs) {
-        const badge = document.createElement('span');
-        badge.className = 'wos-timing-badge';
-        badge.innerHTML = `<span class="wos-timing-bolt">⚡</span> ${this._durationMs}ms`;
-        badge.title = `Identified in ${this._durationMs} milliseconds`;
-        sectionTitle.appendChild(badge);
-      } else if (this._mode === 'face_detected' || (list && list.some(m => m.matchType === 'face_match'))) {
-        const badge = document.createElement('span');
-        badge.className = 'wos-timing-badge';
-        badge.innerHTML = `<span class="wos-timing-bolt">⚡</span> Live Match`;
-        sectionTitle.appendChild(badge);
-      }
-
-      listWrapper.appendChild(sectionTitle);
-
-      const cardsContainer = document.createElement('div');
-      cardsContainer.className = 'wos-cards-list';
-      list.forEach((person, i) => {
-        cardsContainer.appendChild(this._createCard(person, i));
-      });
-      listWrapper.appendChild(cardsContainer);
-
-      // Full Cast Link at bottom of on-screen list
-      if (this._fullCast.length > 0) {
-        const fullCastRow = document.createElement('div');
-        fullCastRow.className = 'wos-fullcast-row';
-
-        const fullCastBtn = document.createElement('button');
-        fullCastBtn.type = 'button';
-        fullCastBtn.className = 'wos-fullcast-link';
-        fullCastBtn.innerHTML = `<span>Full Cast (${this._fullCast.length})</span> <span class="wos-arrow">→</span>`;
-        fullCastBtn.addEventListener('click', () => {
-          this._switchView('fullcast');
-        });
-
-        fullCastRow.appendChild(fullCastBtn);
-        listWrapper.appendChild(fullCastRow);
-      }
-
-      this.content.appendChild(listWrapper);
-
-      const musicRow = this._buildQuietMusicRow();
-      if (musicRow) this.content.appendChild(musicRow);
-      return;
-    }
-
-    // 4. "FULL CAST" View
-    if (this.currentView === 'fullcast') {
-      if (this._fullCast.length === 0) {
-        this._renderEmpty();
-        return;
-      }
-
-      const listWrapper = document.createElement('div');
-      listWrapper.className = 'wos-list-container';
-
-      const backRow = document.createElement('div');
-      backRow.className = 'wos-back-row';
-
-      const backBtn = document.createElement('button');
-      backBtn.type = 'button';
-      backBtn.className = 'wos-back-link';
-      backBtn.innerHTML = `<span>← In This Scene</span>`;
-      backBtn.addEventListener('click', () => {
-        this._switchView('onscreen');
-      });
-      backRow.appendChild(backBtn);
-      listWrapper.appendChild(backRow);
-
-      const sectionTitle = document.createElement('div');
-      sectionTitle.className = 'wos-section-title';
-      sectionTitle.textContent = `ALL CAST (${this._fullCast.length})`;
-      listWrapper.appendChild(sectionTitle);
-
-      const cardsContainer = document.createElement('div');
-      cardsContainer.className = 'wos-cards-list';
-      this._fullCast.forEach((person, i) => {
-        cardsContainer.appendChild(this._createCard(person, i));
-      });
-      listWrapper.appendChild(cardsContainer);
-
-      this.content.appendChild(listWrapper);
-
-      const musicRow = this._buildQuietMusicRow();
-      if (musicRow) this.content.appendChild(musicRow);
-    }
+    this.content.innerHTML = `
+      <label class="wos-filter">${icon('search', 16)}
+        <input type="search" aria-label="Filter cast" placeholder="Actor or character" />
+      </label>
+      <div class="wos-cards-list"></div>`;
+    const input = this.content.querySelector('input');
+    const list = this.content.lastElementChild;
+    const filter = () => {
+      this._castFilter = input.value;
+      const term = input.value.trim().toLowerCase();
+      const people = this._fullCast.filter(p => [p.name, p.character].some(value => value?.toLowerCase().includes(term)));
+      list.replaceChildren(...people.map((person, i) => this._createCard(person, i)));
+      if (!people.length) list.innerHTML = '<p class="wos-empty-sub">No matching actor or character.</p>';
+      this.content.scrollTop = 0;
+    };
+    input.value = this._castFilter;
+    input.oninput = filter;
+    filter();
   }
 
-  // ─── Actor Card (Prime X-Ray Style with Match Badges & Arrow) ───────────
+  _updateSceneHeaderStatus() {
+    const el = this.content.querySelector('.wos-section-title');
+    if (!el) return;
+    const face = this._mode === 'face_detected';
+    const source = face ? 'Face matches' : this._mode === 'dialogue_match' ? 'From dialogue'
+      : this._mode === 'heuristic' ? 'Possible matches' : 'Top billed';
+    const note = face ? (this._durationMs != null ? `${this._durationMs} ms` : '')
+      : this._indexingInProgress ? 'Preparing face ID…'
+      : this._isDrmBlocked ? 'Frame unavailable' : this._mode === 'top_billed' ? 'No face match' : '';
+    const signature = source + note;
+    if (el.dataset.status === signature) return;
+    el.dataset.status = signature;
+    el.dataset.live = String(face);
+    el.innerHTML = '<strong></strong><span></span>';
+    el.firstChild.textContent = source;
+    el.lastChild.textContent = note;
+  }
 
   _createCard(person, index) {
     const card = document.createElement('div');
     card.className = 'wos-card';
+    card.dataset.key = this._personCacheKey(person);
     card.setAttribute('role', 'button');
     card.setAttribute('tabindex', '0');
     card.setAttribute('aria-label', `${person.name || 'Actor'}${person.character ? ` as ${person.character}` : ''}`);
     card.title = `View ${person.name || 'actor'}'s profile & notable works`;
     card.addEventListener('click', () => this._openActorDetail(person));
+    card.addEventListener('pointerenter', () => this._prefetchPersonDetails(person), { once: true });
+    card.addEventListener('focus', () => this._prefetchPersonDetails(person), { once: true });
     card.addEventListener('keydown', (event) => {
       if (event.key === 'Enter' || event.key === ' ') {
         event.preventDefault();
@@ -532,7 +505,8 @@ export class WOSOverlay {
       img.className = 'wos-photo';
       img.src = person.profileUrl;
       img.alt = person.name || 'Actor';
-      img.loading = 'lazy';
+      img.decoding = 'async';
+      img.loading = index < 6 ? 'eager' : 'lazy';
       img.onerror = () => img.replaceWith(this._createPhotoPlaceholder(person.name));
       photoWrap.appendChild(img);
     } else {
@@ -540,85 +514,105 @@ export class WOSOverlay {
     }
     card.appendChild(photoWrap);
 
-    // 2. Info: Name + Character + Optional Live Match Pill
+    // 2. Info: Name + Character
     const info = document.createElement('div');
     info.className = 'wos-info';
-
-    const nameRow = document.createElement('div');
-    nameRow.className = 'wos-actor-name-row';
 
     const name = document.createElement('div');
     name.className = 'wos-actor-name';
     name.textContent = person.name || 'Unknown';
-    nameRow.appendChild(name);
-
-    if (person.matchLabel && person.matchLabel !== 'Top Billed') {
-      const tag = document.createElement('span');
-      const isLive = person.matchLabel === 'On Screen' || person.matchLabel === 'Speaking';
-      tag.className = `wos-match-pill ${isLive ? 'wos-match-pill-live' : ''}`;
-      tag.textContent = person.matchLabel;
-      nameRow.appendChild(tag);
-    }
-    info.appendChild(nameRow);
+    info.appendChild(name);
 
     if (person.character) {
       const character = document.createElement('div');
       character.className = 'wos-character-name';
-      character.textContent = `as ${person.character}`;
+      character.textContent = person.character;
       info.appendChild(character);
     }
 
     card.appendChild(info);
 
-    // Minimal right arrow
+    // 3. Trailing Status Pill + Chevron
+    const trailing = document.createElement('div');
+    trailing.className = 'wos-card-trailing';
+
+    if (person.matchLabel && !['Top Billed', 'In Scene', 'On Screen'].includes(person.matchLabel)) {
+      const tag = document.createElement('span');
+      const isLive = person.matchLabel === 'On Screen' || person.matchLabel === 'Speaking';
+      tag.className = `wos-match-pill ${isLive ? 'wos-match-pill-live' : ''}`;
+      tag.textContent = person.matchLabel;
+      trailing.appendChild(tag);
+    }
+
     const arrow = document.createElement('div');
     arrow.className = 'wos-card-arrow';
-    arrow.innerHTML = `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 18 6-6-6-6"/></svg>`;
-    card.appendChild(arrow);
+    arrow.innerHTML = icon('next', 16);
+    trailing.appendChild(arrow);
 
-    card.style.setProperty('--wos-i', index);
+    card.appendChild(trailing);
     return card;
   }
 
   // ─── Detailed Profile View ────────────────────────────────────────────────
 
-  _openActorDetail(person) {
-    this._selectedPerson = person;
-    this.currentView = 'detail';
-    this.content.innerHTML = '';
-    this._renderActorDetail(person);
+  _personCacheKey(person) {
+    return `${person?.id || ''}::${person?.name || ''}`;
+  }
 
-    chrome.runtime.sendMessage(
-      {
-        type: MSG.GET_PERSON_DETAILS,
-        personId: person.id,
-        personName: person.name,
-      },
-      (res) => {
-        if (res?.ok && res.details && this._selectedPerson?.id === person.id) {
-          if (res.details.birthday) person.birthday = res.details.birthday;
-          if (res.details.age !== undefined && res.details.age !== null) person.age = res.details.age;
-          if (res.details.deathday) person.deathday = res.details.deathday;
-          this._personDetails = res.details;
-          this._renderActorDetail(person, res.details);
-        }
-      }
-    );
+  _prefetchPersonDetails(person) {
+    const key = this._personCacheKey(person);
+    if (this._personCache.has(key)) return Promise.resolve(this._personCache.get(key));
+    if (!this._personPrefetchInFlight.has(key)) {
+      const task = chrome.runtime.sendMessage({
+        type: MSG.GET_PERSON_DETAILS, personId: person.id, personName: person.name,
+      }).then(res => {
+        if (!res?.ok || !res.details) return null;
+        if (this._personCache.size >= 60) this._personCache.delete(this._personCache.keys().next().value);
+        this._personCache.set(key, res.details);
+        return res.details;
+      }).catch(() => null).finally(() => this._personPrefetchInFlight.delete(key));
+      this._personPrefetchInFlight.set(key, task);
+    }
+    return this._personPrefetchInFlight.get(key);
+  }
+
+  async _openActorDetail(person) {
+    this._listScroll = this.content.scrollTop;
+    this._returnKey = this._personCacheKey(person);
+    this._selectedPerson = person;
+    this._navDirection = 'forward';
+    this.currentView = 'detail';
+    this.tabs.hidden = true;
+    this._personDetails = this._personCache.get(this._returnKey) || null;
+    this._renderActorDetail(person);
+    this.content.querySelector('button').focus({ preventScroll: true });
+    if (this._personDetails) return;
+    const details = await this._prefetchPersonDetails(person);
+    if (!details || this._selectedPerson !== person || this.currentView !== 'detail' || this.state !== 'results') return;
+    this._personDetails = details;
+    const focus = this.shadow.activeElement;
+    const restore = this.content.contains(focus);
+    const scroll = this.content.scrollTop;
+    this._renderActorDetail(person, details);
+    if (restore) this.content.querySelector('button').focus({ preventScroll: true });
+    this.content.scrollTop = scroll;
   }
 
   _renderActorDetail(person, details = this._personDetails) {
     this.content.innerHTML = '';
 
     const container = document.createElement('div');
-    container.className = 'wos-detail-view';
+    container.className = `wos-detail-view ${this._navDirection === 'forward' ? 'wos-anim-forward' : ''}`;
+    this._navDirection = 'none';
+    this.content.scrollTop = 0;
 
     // Back button
     const backBtn = document.createElement('button');
     backBtn.type = 'button';
     backBtn.className = 'wos-detail-back-btn';
-    const backTarget = this.previousListView === 'onscreen' ? 'In This Scene' : 'Full Cast';
+    const backTarget = this.previousListView === 'onscreen' ? 'Scene' : 'Full cast';
     backBtn.innerHTML = `
-      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="m15 18-6-6 6-6"/></svg>
+      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="m15 18-6-6 6-6"/></svg>
       <span>${backTarget}</span>
     `;
     backBtn.addEventListener('click', () => {
@@ -643,6 +637,11 @@ export class WOSOverlay {
       photo.className = 'wos-detail-photo';
       photo.src = photoUrl;
       photo.alt = person.name;
+      photo.onerror = () => {
+        const placeholder = this._createPhotoPlaceholder(person.name);
+        placeholder.classList.add('wos-detail-photo-placeholder');
+        photo.replaceWith(placeholder);
+      };
       hero.appendChild(photo);
     } else {
       const placeholder = document.createElement('div');
@@ -747,42 +746,50 @@ export class WOSOverlay {
       const grid = document.createElement('div');
       grid.className = 'wos-film-grid';
 
-      credits.slice(0, 9).forEach((item) => {
+      credits.slice(0, 6).forEach((item) => {
         const card = document.createElement('div');
         card.className = 'wos-film-card';
         card.setAttribute('role', 'button');
         card.setAttribute('tabindex', '0');
-        card.title = `Search "${item.title}" on TMDB`;
-        card.addEventListener('click', () => {
-          window.open(`https://www.themoviedb.org/search?query=${encodeURIComponent(item.title)}`, '_blank', 'noopener,noreferrer');
+
+        const isDirectMedia = item.id && Number(item.id) > 10000 && (item.mediaType === 'tv' || item.mediaType === 'movie');
+        const targetUrl = isDirectMedia
+          ? `https://www.themoviedb.org/${item.mediaType}/${item.id}`
+          : `https://www.themoviedb.org/search?query=${encodeURIComponent(item.title)}`;
+
+        card.title = isDirectMedia ? `Open "${item.title}" on TMDB` : `Search "${item.title}" on TMDB`;
+        const openCredit = () => window.open(targetUrl, '_blank', 'noopener,noreferrer');
+        card.addEventListener('click', openCredit);
+        card.addEventListener('keydown', (event) => {
+          if (event.key === 'Enter' || event.key === ' ') {
+            event.preventDefault();
+            openCredit();
+          }
         });
 
-        // Poster image or modern fallback poster card
+        // Poster image or warm minimal fallback poster card
         const posterWrap = document.createElement('div');
         posterWrap.className = 'wos-film-poster-wrap';
+
+        const renderPosterFallback = () => {
+          posterWrap.innerHTML = `
+            <div class="wos-film-poster-placeholder">
+              <span class="wos-film-poster-text">${this._escapeHtml(item.title)}</span>
+            </div>
+          `;
+        };
 
         if (item.posterUrl) {
           const poster = document.createElement('img');
           poster.className = 'wos-film-poster';
           poster.src = item.posterUrl;
           poster.alt = item.title;
+          poster.decoding = 'async';
           poster.loading = 'lazy';
-          poster.onerror = () => {
-            posterWrap.innerHTML = `
-              <div class="wos-film-poster-placeholder">
-                <span class="wos-film-icon">🎬</span>
-                <span class="wos-film-poster-text">${this._escapeHtml(item.title.slice(0, 15))}</span>
-              </div>
-            `;
-          };
+          poster.onerror = renderPosterFallback;
           posterWrap.appendChild(poster);
         } else {
-          posterWrap.innerHTML = `
-            <div class="wos-film-poster-placeholder">
-              <span class="wos-film-icon">🎬</span>
-              <span class="wos-film-poster-text">${this._escapeHtml(item.title.slice(0, 15))}</span>
-            </div>
-          `;
+          renderPosterFallback();
         }
 
         // Media type & rating badges over poster
@@ -803,9 +810,12 @@ export class WOSOverlay {
 
         const info = document.createElement('div');
         info.className = 'wos-film-info';
+        const subParts = [];
+        if (item.year) subParts.push(item.year);
+        if (item.role && item.role !== 'Cast' && item.role !== 'Notable Work') subParts.push(item.role);
         info.innerHTML = `
           <div class="wos-film-title" title="${this._escapeHtml(item.title)}">${this._escapeHtml(item.title)}</div>
-          <div class="wos-film-sub">${item.year ? item.year : ''}${item.role && item.role !== 'Cast' && item.role !== 'Notable Work' ? ` • ${this._escapeHtml(item.role)}` : ''}</div>
+          ${subParts.length ? `<div class="wos-film-sub">${this._escapeHtml(subParts.join(' · '))}</div>` : ''}
         `;
         card.appendChild(info);
         grid.appendChild(card);
@@ -838,7 +848,7 @@ export class WOSOverlay {
     tmdbLink.target = '_blank';
     tmdbLink.rel = 'noopener noreferrer';
     tmdbLink.title = `View ${actorName}'s full filmography on TMDB`;
-    tmdbLink.innerHTML = `<span class="wos-link-icon">🎬</span><span>TMDB Profile ↗</span>`;
+    tmdbLink.innerHTML = `<span class="wos-link-icon">TMDB</span><span>Open profile ↗</span>`;
 
     const validImdbId = details?.imdbId && /^nm\d+$/.test(details.imdbId)
       ? details.imdbId
@@ -852,7 +862,7 @@ export class WOSOverlay {
     imdbLink.target = '_blank';
     imdbLink.rel = 'noopener noreferrer';
     imdbLink.title = `View ${actorName} on IMDb`;
-    imdbLink.innerHTML = `<span class="wos-link-icon">⭐</span><span>IMDb ↗</span>`;
+    imdbLink.innerHTML = `<span class="wos-link-icon">IMDb</span><span>Open profile ↗</span>`;
 
     linksRow.append(imdbLink, tmdbLink);
     container.appendChild(linksRow);
@@ -862,6 +872,11 @@ export class WOSOverlay {
 
   // ─── Quiet Music Row (Prime X-Ray style: compact single line) ─────────────
 
+  _updateMusicRow() {
+    this.footer.querySelector('.wos-quiet-music-row')?.remove();
+    this.footer.prepend(this._buildQuietMusicRow());
+  }
+
   _buildQuietMusicRow() {
     const row = document.createElement('div');
     row.className = 'wos-quiet-music-row';
@@ -869,7 +884,7 @@ export class WOSOverlay {
     if (this._lastNowPlaying && this._lastNowPlaying.title) {
       const info = this._lastNowPlaying;
       row.innerHTML = `
-        <span class="wos-music-icon">♫</span>
+        ${icon('sound', 17)}
         <span class="wos-music-text" title="${this._escapeHtml(info.title)} — ${this._escapeHtml(info.artist || '')}">
           <strong>${this._escapeHtml(info.title)}</strong> ${info.artist ? `— ${this._escapeHtml(info.artist)}` : ''}
         </span>
@@ -882,7 +897,7 @@ export class WOSOverlay {
     identifyBtn.type = 'button';
     identifyBtn.className = 'wos-quiet-music-btn';
     identifyBtn.innerHTML = `
-      <span class="wos-music-icon">♫</span>
+      ${icon('sound', 17)}
       <span>What song is this?</span>
     `;
     identifyBtn.addEventListener('click', () => this._identifySong(identifyBtn));
@@ -904,17 +919,20 @@ export class WOSOverlay {
   }
 
   async _pollNowPlaying() {
-    if (!this.panel || !this.isOpen()) return;
+    if (!this.panel || !this.isOpen() || document.hidden) return;
 
+    if (this.footer.querySelector('button')?._wosIdentifying) return;
+    const generation = this._generation;
     const video = getActiveVideoElement();
     const currentTime = video?.currentTime;
 
     if (this._title && typeof currentTime === 'number') {
       const cached = await musicCache.getSongAtTime(this._title, currentTime);
+      if (generation !== this._generation) return;
       if (cached) {
         if (!this._lastNowPlaying || this._lastNowPlaying.title !== cached.title) {
           this._lastNowPlaying = cached;
-          this._renderCurrentView();
+          this._updateMusicRow();
         }
         return;
       }
@@ -924,7 +942,7 @@ export class WOSOverlay {
     if (!info) {
       if (this._lastNowPlaying) {
         this._lastNowPlaying = null;
-        this._renderCurrentView();
+        this._updateMusicRow();
       }
       return;
     }
@@ -942,34 +960,27 @@ export class WOSOverlay {
     }
 
     this._lastNowPlaying = info;
-    this._renderCurrentView();
+    this._updateMusicRow();
   }
 
-  async onSeek(currentTime) {
-    if (!this.panel || !this.isOpen()) return;
-    if (this._title && typeof currentTime === 'number') {
-      const cached = await musicCache.getSongAtTime(this._title, currentTime);
-      if (cached) {
-        this._lastNowPlaying = cached;
-        this._renderCurrentView();
-        return;
-      }
-    }
-    this._pollNowPlaying();
+  onSeek() {
+    return this._pollNowPlaying();
   }
 
   async _identifySong(btn) {
     if (btn._wosIdentifying) return;
 
+    const generation = this._generation;
     btn._wosIdentifying = true;
     btn.disabled = true;
-    btn.innerHTML = `<span class="wos-music-icon">♫</span><span>Listening…</span>`;
+    btn.innerHTML = `${icon('sound', 17)}<span>Listening…</span>`;
 
     try {
       const response = await new Promise((resolve) => {
         chrome.runtime.sendMessage({ type: MSG.IDENTIFY_SONG }, (res) => resolve(res));
       });
 
+      if (generation !== this._generation) return;
       if (response?.ok && response.song) {
         const songInfo = {
           title: response.song.title,
@@ -983,250 +994,196 @@ export class WOSOverlay {
         if (this._title && typeof video?.currentTime === 'number') {
           musicCache.cacheSongAtTime(this._title, video.currentTime, songInfo);
         }
-        this._renderCurrentView();
+        this._updateMusicRow();
       } else {
-        btn.innerHTML = `<span class="wos-music-icon">♫</span><span>No song found</span>`;
         const errorMsg = response?.error && response.error.includes('toolbar')
           ? 'Click toolbar icon'
           : response?.error || 'No song found';
-        btn.innerHTML = `<span class="wos-music-icon">♫</span><span>${this._escapeHtml(errorMsg.slice(0, 24))}</span>`;
+        btn.innerHTML = `${icon('sound', 17)}<span>${this._escapeHtml(errorMsg.slice(0, 24))}</span>`;
         if (response?.error) btn.title = response.error;
         setTimeout(() => {
           btn._wosIdentifying = false;
           btn.disabled = false;
           btn.title = '';
-          btn.innerHTML = `<span class="wos-music-icon">♫</span><span>What song is this?</span>`;
+          btn.innerHTML = `${icon('sound', 17)}<span>What song is this?</span>`;
         }, 3000);
       }
     } catch (_) {
-    btn.innerHTML = `<span class="wos-music-icon">♫</span><span>Couldn't identify</span>`;
-    setTimeout(() => {
-      btn._wosIdentifying = false;
-      btn.disabled = false;
-      btn.innerHTML = `<span class="wos-music-icon">♫</span><span>What song is this?</span>`;
-    }, 3000);
+      btn.innerHTML = `${icon('sound', 17)}<span>Couldn't identify</span>`;
+      setTimeout(() => {
+        btn._wosIdentifying = false;
+        btn.disabled = false;
+        btn.innerHTML = `${icon('sound', 17)}<span>What song is this?</span>`;
+      }, 3000);
+    }
   }
-}
 
-// ─── Manual Search / Title Identification ─────────────────────────────────
+  // ─── Manual Search / Title Identification ─────────────────────────────────
 
-_renderManualSearchCard() {
-  this.content.innerHTML = '';
-  const card = document.createElement('div');
-  card.className = 'wos-search-prompt-card';
+  _renderManualSearchCard() {
+    this.content.innerHTML = '';
+    const card = document.createElement('div');
+    card.className = 'wos-search-prompt-card';
 
-  card.innerHTML = `
-      <div class="wos-prompt-title">Identify Movie or Show</div>
-      <p class="wos-prompt-sub">Search to load cast & detect on-screen actors:</p>
-    `;
+    card.innerHTML = `
+        <div class="wos-prompt-title">What are you watching?</div>
+        <p class="wos-prompt-sub">${this._needsApiKey ? 'Try a demo below or add a TMDB token in Settings to search more titles.' : 'Enter the movie or series title to find its cast.'}</p>
+      `;
 
-  const inputRow = document.createElement('div');
-  inputRow.className = 'wos-prompt-input-row';
+    const inputRow = document.createElement('div');
+    inputRow.className = 'wos-prompt-input-row';
 
-  const input = document.createElement('input');
-  input.className = 'wos-search-input';
-  input.type = 'search';
-  input.placeholder = 'e.g. Oppenheimer, Panchayat, Inception…';
-  input.addEventListener('keydown', (e) => {
-    if (e.key === 'Enter') {
+    const input = document.createElement('input');
+    input.className = 'wos-search-input';
+    input.type = 'search';
+    input.placeholder = 'Movie or show title';
+    input.setAttribute('aria-label', 'Movie or show title');
+    if (this._failedQuery) {
+      input.value = this._failedQuery;
+      card.querySelector('.wos-prompt-title').textContent = 'No cast found';
+      this._failedQuery = '';
+    }
+    input.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') {
+        const val = input.value.trim();
+        if (val) this._handleSearchSubmit(val);
+      }
+    });
+
+    const submitBtn = document.createElement('button');
+    submitBtn.type = 'button';
+    submitBtn.className = 'wos-search-submit';
+    submitBtn.textContent = 'Find';
+    submitBtn.addEventListener('click', () => {
       const val = input.value.trim();
       if (val) this._handleSearchSubmit(val);
-    }
-  });
-
-  const submitBtn = document.createElement('button');
-  submitBtn.type = 'button';
-  submitBtn.className = 'wos-search-submit';
-  submitBtn.textContent = 'Find';
-  submitBtn.addEventListener('click', () => {
-    const val = input.value.trim();
-    if (val) this._handleSearchSubmit(val);
-  });
-
-  inputRow.append(input, submitBtn);
-  card.appendChild(inputRow);
-
-  // Popular suggestions pills
-  const suggestions = this._popularSuggestions && this._popularSuggestions.length > 0
-    ? this._popularSuggestions
-    : ['Oppenheimer', 'Inception', 'The Night Manager', 'Panchayat', 'Stranger Things', 'Shōgun'];
-
-  const pillsWrap = document.createElement('div');
-  pillsWrap.className = 'wos-pills-wrap';
-
-  suggestions.forEach((title) => {
-    const pill = document.createElement('button');
-    pill.type = 'button';
-    pill.className = 'wos-pill';
-    pill.textContent = title;
-    pill.addEventListener('click', () => {
-      input.value = title;
-      this._handleSearchSubmit(title);
     });
-    pillsWrap.appendChild(pill);
-  });
 
-  card.appendChild(pillsWrap);
-  this.content.appendChild(card);
-  setTimeout(() => input.focus(), 60);
-}
+    inputRow.append(input, submitBtn);
+    card.appendChild(inputRow);
 
-_handleSearchSubmit(titleParam) {
-  const query = (typeof titleParam === 'string' ? titleParam : this.searchInput?.value || '').trim();
-  if (!query) return;
+    // Popular suggestions pills
+    const suggestions = this._popularSuggestions && this._popularSuggestions.length > 0
+      ? this._popularSuggestions
+      : ['Panchayat', 'Mirzapur', 'The Night Manager', 'Aarya'];
 
-  this._needsManualSearch = false;
-  this._toggleSearchBar(false);
-  this.setLoading(query);
+    const pillsWrap = document.createElement('div');
+    pillsWrap.className = 'wos-pills-wrap';
 
-  chrome.runtime.sendMessage(
-    { type: MSG.SEARCH_TITLE, title: query },
-    (res) => {
-      if (res?.ok && res.data) {
-        this.setResults({
-          title: res.data.title,
-          matches: res.data.matches,
-          fullCast: res.data.fullCast,
-          needsApiKey: res.data.needsApiKey,
-        });
-        requestAnimationFrame(() => this.onRescan?.());
-      } else {
-        this.setError(this._friendlyError(res?.error || `No matches found for "${query}".`));
-      }
+    suggestions.forEach((title) => {
+      const pill = document.createElement('button');
+      pill.type = 'button';
+      pill.className = 'wos-pill';
+      pill.textContent = title;
+      pill.addEventListener('click', () => {
+        input.value = title;
+        this._handleSearchSubmit(title);
+      });
+      pillsWrap.appendChild(pill);
+    });
+
+    card.appendChild(pillsWrap);
+    this.content.appendChild(card);
+    requestAnimationFrame(() => { input.focus(); input.select(); });
+  }
+
+  _handleSearchSubmit(titleParam) {
+    const query = (typeof titleParam === 'string' ? titleParam : this.searchInput?.value || '').trim();
+    if (!query) return;
+
+    this._needsManualSearch = false;
+    this._toggleSearchBar(false);
+    this.setLoading(query);
+    this.closeBtn.focus();
+    const generation = this._generation;
+    chrome.runtime.sendMessage({ type: MSG.SEARCH_TITLE, title: query }).then(res => {
+      if (generation !== this._generation || !this.isOpen()) return;
+      if (!res?.ok || !res.data) throw new Error(res?.error || 'Search failed.');
+      if (!res.data.fullCast?.length) this._failedQuery = query;
+      this.setResults({ ...res.data, mode: 'top_billed', onnxReady: false });
+    }).catch(error => {
+      if (generation === this._generation) this.setError(this._friendlyError(error.message));
+    });
+  }
+
+  // ─── Helpers & Placeholders ───────────────────────────────────────────────
+
+  _renderLoading() {
+    this.content.innerHTML = '';
+    this.content?.setAttribute('aria-busy', 'true');
+    for (let i = 0; i < 3; i++) {
+      const skel = document.createElement('div');
+      skel.className = 'wos-skeleton';
+      skel.innerHTML = `
+          <div class="wos-skeleton-photo"></div>
+          <div class="wos-skeleton-info">
+            <div class="wos-skeleton-name"></div>
+            <div class="wos-skeleton-char"></div>
+          </div>
+        `;
+      this.content.appendChild(skel);
     }
-  );
-}
+  }
 
-// ─── Helpers & Placeholders ───────────────────────────────────────────────
-
-_renderLoading() {
-  this.content.innerHTML = '';
-  this.content?.setAttribute('aria-busy', 'true');
-  for (let i = 0; i < 3; i++) {
-    const skel = document.createElement('div');
-    skel.className = 'wos-skeleton';
-    skel.innerHTML = `
-        <div class="wos-skeleton-photo"></div>
-        <div class="wos-skeleton-info">
-          <div class="wos-skeleton-name"></div>
-          <div class="wos-skeleton-char"></div>
-        </div>
+  _renderError(message) {
+    this.content.innerHTML = '';
+    const error = document.createElement('div');
+    error.className = 'wos-empty';
+    error.innerHTML = `
+        <div class="wos-empty-title">Could Not Load Cast</div>
+        <p class="wos-empty-sub">${this._escapeHtml(message || 'Try searching manually above.')}</p>
       `;
-    this.content.appendChild(skel);
-  }
-}
-
-_renderEmptyOnScreen() {
-  this.content.innerHTML = '';
-  const empty = document.createElement('div');
-  empty.className = 'wos-empty';
-  empty.innerHTML = `
-      <div class="wos-empty-title">No Faces in Current Shot</div>
-      <p class="wos-empty-sub">Showing scene leads or view all cast members:</p>
-    `;
-
-  if (this._fullCast.length > 0) {
-    const fullCastBtn = document.createElement('button');
-    fullCastBtn.type = 'button';
-    fullCastBtn.className = 'wos-fullcast-link';
-    fullCastBtn.style.marginTop = '12px';
-    fullCastBtn.innerHTML = `<span>Full Cast (${this._fullCast.length})</span> <span class="wos-arrow">→</span>`;
-    fullCastBtn.addEventListener('click', () => this._switchView('fullcast'));
-    empty.appendChild(fullCastBtn);
+    const searchBtn = document.createElement('button');
+    searchBtn.type = 'button';
+    searchBtn.className = 'wos-pill';
+    searchBtn.style.marginTop = '12px';
+    searchBtn.textContent = 'Search another title';
+    searchBtn.addEventListener('click', () => this._renderManualSearchCard());
+    error.appendChild(searchBtn);
+    this.content.appendChild(error);
   }
 
-  this.content.appendChild(empty);
-}
-
-_renderEmpty() {
-  this.content.innerHTML = '';
-  const empty = document.createElement('div');
-  empty.className = 'wos-empty';
-  empty.innerHTML = `
-      <div class="wos-empty-title">No Cast Found</div>
-      <p class="wos-empty-sub">Search for a title using the search icon above.</p>
-    `;
-  this.content.appendChild(empty);
-}
-
-_renderError(message) {
-  this.content.innerHTML = '';
-  const error = document.createElement('div');
-  error.className = 'wos-empty';
-  error.innerHTML = `
-      <div class="wos-empty-title">Could Not Load Cast</div>
-      <p class="wos-empty-sub">${this._escapeHtml(message || 'Try searching manually above.')}</p>
-    `;
-  const searchBtn = document.createElement('button');
-  searchBtn.type = 'button';
-  searchBtn.className = 'wos-pill';
-  searchBtn.style.marginTop = '12px';
-  searchBtn.textContent = 'Search another title';
-  searchBtn.addEventListener('click', () => this._renderManualSearchCard());
-  error.appendChild(searchBtn);
-  this.content.appendChild(error);
-}
-
-_createPhotoPlaceholder(name) {
-  const el = document.createElement('div');
-  el.className = 'wos-photo-placeholder';
-  el.textContent = (name || '?')[0].toUpperCase();
-  return el;
-}
-
-_normalizeTitleKey(title) {
-  return String(title || '').toLowerCase().replace(/[^a-z0-9]+/g, '-');
-}
-
-_friendlyError(message) {
-  const text = String(message || '');
-  if (/TMDB HTTP 401|unauthori[sz]ed|api key/i.test(text)) {
-    return 'TMDB API token needed. Open Settings to configure.';
+  _createPhotoPlaceholder(name) {
+    const el = document.createElement('div');
+    el.className = 'wos-photo-placeholder';
+    el.textContent = (name || '?').split(/\s+/).slice(0, 2).map(word => word[0]).join('').toUpperCase();
+    el.dataset.tint = String((name || '?').charCodeAt(0) % 3);
+    return el;
   }
-  if (/HTTP 429|rate limit/i.test(text)) {
-    return 'Rate limit reached. Please wait a moment.';
-  }
-  return text || 'Something went wrong.';
-}
 
-_formatDate(isoDate) {
-  if (!isoDate) return '';
-  try {
-    const [yearStr, monthStr, dayStr] = isoDate.split('-');
-    const year = Number(yearStr);
-    const month = Number(monthStr);
-    const day = Number(dayStr);
-    if (!year || !month || !day) return isoDate;
-    const months = [
-      'January', 'February', 'March', 'April', 'May', 'June',
-      'July', 'August', 'September', 'October', 'November', 'December'
-    ];
-    const monthName = months[month - 1];
-    if (!monthName) return isoDate;
-    return `${monthName} ${day}, ${year}`;
-  } catch (_) {
-    return isoDate;
+  _normalizeTitleKey(title) {
+    return String(title || '').toLowerCase().replace(/[^a-z0-9]+/g, '-');
   }
-}
 
-_calculateAge(birthday, deathday) {
-  if (!birthday) return null;
-  try {
-    const birthDate = new Date(birthday);
-    if (isNaN(birthDate.getTime())) return null;
-    const endDate = deathday ? new Date(deathday) : new Date();
-    return Math.floor((endDate - birthDate) / (365.25 * 24 * 60 * 60 * 1000));
-  } catch (_) {
-    return null;
+  _friendlyError(message) {
+    const text = String(message || '');
+    if (/TMDB HTTP 401|unauthori[sz]ed|api key/i.test(text)) {
+      return 'TMDB API token needed. Open Settings to configure.';
+    }
+    if (/HTTP 429|rate limit/i.test(text)) {
+      return 'Rate limit reached. Please wait a moment.';
+    }
+    return text || 'Something went wrong.';
   }
-}
 
-_escapeHtml(str) {
-  return String(str ?? '')
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;')
-    .replace(/'/g, '&#39;');
-}
+  _calculateAge(birthday, deathday) {
+    if (!birthday) return null;
+    try {
+      const birthDate = new Date(birthday);
+      if (isNaN(birthDate.getTime())) return null;
+      const endDate = deathday ? new Date(deathday) : new Date();
+      return Math.floor((endDate - birthDate) / (365.25 * 24 * 60 * 60 * 1000));
+    } catch (_) {
+      return null;
+    }
+  }
+
+  _escapeHtml(str) {
+    return String(str ?? '')
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;');
+  }
 }

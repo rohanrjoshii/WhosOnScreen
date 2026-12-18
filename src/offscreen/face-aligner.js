@@ -23,6 +23,24 @@ const ARCFACE_TEMPLATE_112 = [
 
 const ALIGNED_SIZE = 112;
 
+let cachedOutCanvas = null;
+let cachedOutCtx = null;
+let cachedTmpCanvas = null;
+let cachedTmpCtx = null;
+
+function getOutContext() {
+  if (!cachedOutCanvas) {
+    cachedOutCanvas = document.createElement('canvas');
+    cachedOutCanvas.width = ALIGNED_SIZE;
+    cachedOutCanvas.height = ALIGNED_SIZE;
+    cachedOutCtx = cachedOutCanvas.getContext('2d', { willReadFrequently: true });
+  } else {
+    cachedOutCtx.setTransform(1, 0, 0, 1, 0, 0);
+    cachedOutCtx.clearRect(0, 0, ALIGNED_SIZE, ALIGNED_SIZE);
+  }
+  return cachedOutCtx;
+}
+
 /**
  * Align a face using 5-point landmarks or bounding box fallback.
  *
@@ -32,23 +50,25 @@ const ALIGNED_SIZE = 112;
  * @returns {ImageData} - 112×112 aligned face image
  */
 export function alignFace(source, landmarks, bbox = null) {
-  // Get source canvas
   let srcCanvas;
   if (source instanceof HTMLCanvasElement) {
     srcCanvas = source;
   } else if (source instanceof ImageData) {
-    srcCanvas = document.createElement('canvas');
-    srcCanvas.width = source.width;
-    srcCanvas.height = source.height;
-    srcCanvas.getContext('2d').putImageData(source, 0, 0);
+    if (!cachedTmpCanvas) {
+      cachedTmpCanvas = document.createElement('canvas');
+      cachedTmpCtx = cachedTmpCanvas.getContext('2d', { willReadFrequently: true });
+    }
+    if (cachedTmpCanvas.width !== source.width || cachedTmpCanvas.height !== source.height) {
+      cachedTmpCanvas.width = source.width;
+      cachedTmpCanvas.height = source.height;
+    }
+    cachedTmpCtx.putImageData(source, 0, 0);
+    srcCanvas = cachedTmpCanvas;
   } else {
     throw new Error('alignFace: source must be HTMLCanvasElement or ImageData');
   }
 
-  const outCanvas = document.createElement('canvas');
-  outCanvas.width = ALIGNED_SIZE;
-  outCanvas.height = ALIGNED_SIZE;
-  const outCtx = outCanvas.getContext('2d');
+  const outCtx = getOutContext();
 
   // Path 1: 5-point landmark similarity transform
   if (landmarks && landmarks.length === 5) {

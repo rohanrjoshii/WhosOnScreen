@@ -26,7 +26,19 @@ function collectAllVideos(root = document) {
   return list;
 }
 
+// Avoid walking every DOM node repeatedly within a pointer burst or scan.
+// Recheck detached players immediately, and repeat discovery on SPA changes.
+let activeVideo = null;
+let nextLookup = 0;
 export function getActiveVideoElement() {
+  const now = performance.now();
+  if (now < nextLookup && (!activeVideo || activeVideo.isConnected)) return activeVideo;
+  activeVideo = findActiveVideo();
+  nextLookup = now + (activeVideo ? 250 : 750);
+  return activeVideo;
+}
+
+function findActiveVideo() {
   let videos = collectAllVideos(document);
 
   // Also check accessible same-origin iframes
@@ -152,7 +164,7 @@ export function getElementViewportRect(element) {
   return result;
 }
 
-export function getActiveVideoInfo() {
+export function getActiveVideoInfo(includeDialogue = true) {
   const activeVideo = getActiveVideoElement();
   if (!activeVideo || isNaN(activeVideo.duration)) {
     return null;
@@ -169,8 +181,8 @@ export function getActiveVideoInfo() {
     formattedDuration: hasFiniteDuration ? formatTime(duration) : 'Live',
     progressPercent: hasFiniteDuration ? Math.min(100, (currentTime / duration) * 100) : 0,
     isPaused: activeVideo.paused,
-    subtitleCue: getCurrentSubtitleCues(),
-    recentDialogue: getRecentSubtitleDialogue(45),
+    subtitleCue: includeDialogue ? getCurrentSubtitleCues() : null,
+    recentDialogue: includeDialogue ? getRecentSubtitleDialogue(45) : null,
   };
 }
 
@@ -188,7 +200,7 @@ export function resetSubtitleHistory() {
  * Sample active caption cues into the rolling buffer.
  */
 export function sampleSubtitleHistory() {
-  if (!document.querySelector('video, iframe')) return;
+  if (document.hidden || !document.querySelector('video, iframe')) return;
   const cue = getCurrentSubtitleCues();
   if (!cue || cue === lastSampledText) return;
   lastSampledText = cue;
@@ -211,7 +223,10 @@ export function sampleSubtitleHistory() {
 
 // Caption text changes far less often than the playback clock. Polling at
 // 750ms avoids repeatedly walking every selector on every page tick.
-setInterval(sampleSubtitleHistory, 750);
+export function trackSubtitles() {
+  const timer = setInterval(sampleSubtitleHistory, 750);
+  return () => clearInterval(timer);
+}
 
 /**
  * Retrieve all dialogue spoken in the recent scene window (default 45s).
