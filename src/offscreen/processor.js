@@ -212,8 +212,8 @@ async function handleRecognize(frameDataArray, width, height, titleKey = '') {
   // Only enhances dark frames (mean luminance < 80); well-lit frames pass through unchanged.
   enhanceFrameIfDark(frameCanvas);
 
-  // Step 1: Detect faces
-  const faces = await detectFaces(frameCanvas, width, height);
+  // Step 1: Detect faces (aspect-matched 384 maxDim for fast SCRFD inference)
+  const faces = await detectFaces(frameCanvas, width, height, { maxDim: 384 });
   const tDetect = performance.now();
 
   if (faces.length === 0) {
@@ -225,48 +225,40 @@ async function handleRecognize(frameDataArray, width, height, titleKey = '') {
     };
   }
 
-  // Step 2: For each face, align and embed in parallel, then match
-  // Limit to top 4 faces by size × confidence
+  // Step 2: Align & embed top 3 faces sequentially so ORT WASM session never contends
   const topFaces = faces
     .sort((a, b) => (b.bbox[2] * b.bbox[3] * b.score) - (a.bbox[2] * a.bbox[3] * a.score))
-    .slice(0, 4);
-
-  const processedFaces = await Promise.all(
-    topFaces.map(async (face, fIdx) => {
-      try {
-        const aligned = alignFace(frameCanvas, face.landmarks, face.bbox);
-        const embedding = await computeEmbedding(aligned);
-        const { matches: faceMatches, topCandidates } = matchAgainstCast(embedding);
-        return { fIdx, face, faceMatches, topCandidates };
-      } catch (err) {
-        console.warn('[wos:offscreen] Face processing error:', err.message);
-        return null;
-      }
-    })
-  );
+    .slice(0, 3);
 
   const matches = [];
   const allCandidatesPerFace = [];
   const usedActors = new Set();
 
-  for (const pf of processedFaces) {
-    if (!pf) continue;
-    allCandidatesPerFace.push({ faceIndex: pf.fIdx, topCandidates: pf.topCandidates });
+  for (let fIdx = 0; fIdx < topFaces.length; fIdx++) {
+    const face = topFaces[fIdx];
+    try {
+      const aligned = alignFace(frameCanvas, face.landmarks, face.bbox);
+      const embedding = await computeEmbedding(aligned);
+      const { matches: faceMatches, topCandidates } = matchAgainstCast(embedding);
+      allCandidatesPerFace.push({ faceIndex: fIdx, topCandidates });
 
-    for (const match of pf.faceMatches) {
-      if (!usedActors.has(match.actorId)) {
-        usedActors.add(match.actorId);
-        matches.push({
-          actorId: match.actorId,
-          name: match.name,
-          character: match.character || '',
-          similarity: match.similarity,
-          confidence: match.confidence,
-          faceBox: pf.face.bbox,
-          faceScore: pf.face.score,
-        });
-        break;
+      for (const match of faceMatches) {
+        if (!usedActors.has(match.actorId)) {
+          usedActors.add(match.actorId);
+          matches.push({
+            actorId: match.actorId,
+            name: match.name,
+            character: match.character || '',
+            similarity: match.similarity,
+            confidence: match.confidence,
+            faceBox: face.bbox,
+            faceScore: face.score,
+          });
+          break;
+        }
       }
+    } catch (err) {
+      console.warn('[wos:offscreen] Face processing error:', err.message);
     }
   }
 
@@ -357,9 +349,21 @@ async function handleCapture(streamId) {
 
 // ─── Helpers ─────────────────────────────────────────────────────────────────
 
+let decodeCanvas = null;
+let decodeCtx = null;
+
 async function decodeJpegFrame(dataUrl, width, height) {
   if (!/^data:image\/jpeg;base64,/i.test(dataUrl) || dataUrl.length > 2_000_000) {
     throw new Error('Invalid frame payload');
+  }
+
+  if (!decodeCanvas) {
+    decodeCanvas = document.createElement('canvas');
+    decodeCtx = decodeCanvas.getContext('2d', { willReadFrequently: true });
+  }
+  if (decodeCanvas.width !== width || decodeCanvas.height !== height) {
+    decodeCanvas.width = width;
+    decodeCanvas.height = height;
   }
 
   // Fast native createImageBitmap decode, with fallback to HTML Image
@@ -367,13 +371,9 @@ async function decodeJpegFrame(dataUrl, width, height) {
     const res = await fetch(dataUrl);
     const blob = await res.blob();
     const bitmap = await createImageBitmap(blob);
-    const canvas = document.createElement('canvas');
-    canvas.width = width;
-    canvas.height = height;
-    const context = canvas.getContext('2d', { willReadFrequently: true });
-    context.drawImage(bitmap, 0, 0, width, height);
+    decodeCtx.drawImage(bitmap, 0, 0, width, height);
     if (typeof bitmap.close === 'function') bitmap.close();
-    return canvas;
+    return decodeCanvas;
   } catch {
     const image = await new Promise((resolve, reject) => {
       const img = new Image();
@@ -382,12 +382,8 @@ async function decodeJpegFrame(dataUrl, width, height) {
       img.src = dataUrl;
     });
 
-    const canvas = document.createElement('canvas');
-    canvas.width = width;
-    canvas.height = height;
-    const context = canvas.getContext('2d', { willReadFrequently: true });
-    context.drawImage(image, 0, 0, width, height);
-    return canvas;
+    decodeCtx.drawImage(image, 0, 0, width, height);
+    return decodeCanvas;
   }
 }
 
@@ -703,7 +699,7 @@ function generateSimpleFingerprint(audioBuffer) {
  * artifacts that would hurt ArcFace embedding quality.
  */
 function enhanceFrameIfDark(canvas) {
-  const ctx = canvas.getContext('2d');
+  const ctx = canvas.getContext('2d', { willReadFrequently: true });
   const w = canvas.width;
   const h = canvas.height;
   const imageData = ctx.getImageData(0, 0, w, h);

@@ -34,7 +34,7 @@ export class WOSFloatingTrigger {
     this.host = document.createElement('wos-floating-trigger');
     this.host.setAttribute('popover', 'manual');
     this.host.style.cssText =
-      'all: initial; position: fixed; top: 24px; right: 24px; width: 0; height: 0; margin: 0; padding: 0; border: 0; z-index: 2147483640; pointer-events: auto;';
+      'position: fixed; top: 24px; right: 24px; width: 0; height: 0; margin: 0; padding: 0; border: 0; z-index: 2147483640; pointer-events: auto;';
     document.documentElement.appendChild(this.host);
     this._fullscreenHandler = () => this._syncFullscreenParent();
     window.addEventListener('fullscreenchange', this._fullscreenHandler);

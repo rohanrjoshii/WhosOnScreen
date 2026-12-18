@@ -121,9 +121,11 @@ export const genericDetector = {
       const host = window.location.hostname.replace(/^www\./i, '');
       const hostBase = host.split('.')[0];
       if (hostBase && hostBase.length > 2) {
+        const escapedHost = host.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+        const escapedBase = hostBase.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
         title = title
-          .replace(new RegExp(`\\s*[-–|:]?\\s*(?:on\\s+)?(?:${host}|${hostBase})\\b.*$`, 'i'))
-          .replace(new RegExp(`\\s+on\\s+${hostBase}\\b.*$`, 'i'));
+          .replace(new RegExp(`\\s*[-–|:]?\\s*(?:on\\s+)?(?:${escapedHost}|${escapedBase})\\b.*$`, 'i'), '')
+          .replace(new RegExp(`\\s+on\\s+${escapedBase}\\b.*$`, 'i'), '');
       }
     } catch (_) {}
 
@@ -137,14 +139,14 @@ export const genericDetector = {
 
     // Strip resolution, quality, codec tags & audio dubs
     title = title
-      .replace(/\s*[-–|:]\s*(Watch|Stream|Play|Online|Free|Full|HD).*$/i, '')
+      .replace(/\s*[-–|:]\s*(Watch\s+Online|Stream\s+Online|Watch\s+Free|Free\s+HD|Full\s+Movie|Full\s+Episode|HD\s*Online).*$/i, '')
       .replace(/\s*[-–|]\s*(Disney\+?|Hulu|HBO|Peacock|YouTube|Crunchyroll).*$/i, '')
       .replace(
         /\s*[\(\[]?\s*(?:Full\s+Movie|Full\s+Episode|Watch\s+Online|Free\s+Online|Online\s+Free|Free\s+HD|Hindi\s+Dubbed|Dual\s+Audio|English\s+Subbed|HD\s*Rip|Web-?DL|WebRip|BluRay|BRRip|BDRip|DVDRip|1080p|720p|480p|4K|2160p|UHD|HDR|HDRip|CAMRip|HQ|x264|x265|HEVC|AAC)\s*[\)\]]?/gi,
         ''
       )
       .replace(/[\(\[]\s*(?:19|20)\d{2}\s*[\)\]]/g, '')
-      .replace(/(?:S\d+E\d+|Season\s*\d+|Episode\s*\d+).*$/i, '')
+      .replace(/\s*[-–|:]?\s*(?:S\d+E\d+|Season\s*\d+|Episode\s*\d+).*$/i, '')
       .replace(/^[\s"'\-:–—]+|[\s"'\-:–—]+$/g, '')
       .trim();
 

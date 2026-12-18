@@ -31,6 +31,7 @@ export class WOSFaceEngine {
     this._frameRequestCounter = 0;
     this._onnxAvailable = false;
     this._onnxChecked = false;
+    this._lastHiResRetryAt = 0;
   }
 
   /**
@@ -43,9 +44,9 @@ export class WOSFaceEngine {
    * @param {string|null} recentDialogue - 45s rolling dialogue text from current scene
    * @returns {Promise<{ hasFaces: boolean, faceCount: number, matches: Array, isDrmBlocked: boolean }>}
    */
-  async analyzeFrame(video, castList = [], subtitleCue = null, recentDialogue = null, title = '') {
+  async analyzeFrame(video, castList = [], subtitleCue = null, recentDialogue = null, title = '', options = {}) {
     if (this._analysisInFlight) return this._analysisInFlight;
-    this._analysisInFlight = this._analyzeFrameInternal(video, castList, subtitleCue, recentDialogue, title);
+    this._analysisInFlight = this._analyzeFrameInternal(video, castList, subtitleCue, recentDialogue, title, options);
     try {
       return await this._analysisInFlight;
     } finally {
@@ -53,14 +54,14 @@ export class WOSFaceEngine {
     }
   }
 
-  async _analyzeFrameInternal(video, castList, subtitleCue, recentDialogue, title) {
+  async _analyzeFrameInternal(video, castList, subtitleCue, recentDialogue, title, options = {}) {
     if (!video || !castList || castList.length === 0) {
       return { hasFaces: false, faceCount: 0, matches: [], isDrmBlocked: false };
     }
 
     // Try ONNX pipeline first
     try {
-      const onnxResult = await this._analyzeFrameONNX(video, castList, subtitleCue, recentDialogue, title);
+      const onnxResult = await this._analyzeFrameONNX(video, castList, subtitleCue, recentDialogue, title, options);
       if (onnxResult) return onnxResult;
     } catch (err) {
       console.warn('[wos:face-engine] ONNX pipeline error, falling back to heuristic:', err.message);
@@ -72,16 +73,7 @@ export class WOSFaceEngine {
 
   // ─── ONNX Pipeline ──────────────────────────────────────────────────────────
 
-  /**
-   * ONNX-based face recognition via the offscreen document.
-   * Features universal frame capture: direct canvas with seamless fallback
-   * to captureVisibleTab if the canvas is tainted by CORS/DRM.
-   */
-  async _analyzeFrameONNX(video, castList, subtitleCue, recentDialogue, title = '') {
-    const tStart = performance.now();
-    // Fast 320x240 frame resolution: optimal for SCRFD 500M inference, 2.5x faster encode/IPC
-    const maxWidth = 320;
-    const maxHeight = 240;
+  async _captureAndRecognize(video, maxWidth, maxHeight, title) {
     const vWidth = video.videoWidth || video.clientWidth || 640;
     const vHeight = video.videoHeight || video.clientHeight || 360;
     const scale = Math.min(1, maxWidth / vWidth, maxHeight / vHeight);
@@ -94,10 +86,8 @@ export class WOSFaceEngine {
     let frameImageData = null;
     let captureMethod = 'direct_canvas';
 
-    // Step 1: Try direct HTML5 <video> canvas draw
     try {
       this._ctx.drawImage(video, 0, 0, w, h);
-      // If canvas is tainted by cross-origin video without CORS headers, getImageData throws SecurityError
       const imgData = this._ctx.getImageData(0, 0, w, h);
       if (!this._isFrameBlack(this._ctx, w, h)) {
         frameImageData = imgData;
@@ -108,7 +98,6 @@ export class WOSFaceEngine {
       console.warn('[wos:face-engine] Direct canvas draw failed or tainted by CORS:', err.message);
     }
 
-    // Step 2: Fallback to chrome.tabs.captureVisibleTab if direct canvas was blocked or blank
     if (!frameImageData) {
       try {
         captureMethod = 'tab_capture_fallback';
@@ -141,29 +130,62 @@ export class WOSFaceEngine {
     }
 
     if (!frameImageData) {
-      console.warn('[wos:face-engine] Unable to capture usable video frame, falling back to dialogue/leads');
-      const fallback = this._fallbackHeuristic(castList, subtitleCue, recentDialogue);
-      fallback.durationMs = Math.round(performance.now() - tStart);
-      return fallback;
+      return { frameImageData: null, response: null, captureMethod };
     }
 
-    // Send a JSON-safe compressed frame through chrome.runtime messaging.
+    this._ctx.putImageData(frameImageData, 0, 0);
+    const frameDataUrl = this._canvas.toDataURL('image/jpeg', 0.80);
+    if (!frameDataUrl || frameDataUrl.length > 2_000_000) {
+      throw new Error('Captured frame is too large to send');
+    }
+
+    const response = await chrome.runtime.sendMessage({
+      type: MSG.RECOGNIZE_FACES,
+      frameData: frameDataUrl,
+      frameFormat: 'jpeg-data-url',
+      requestId: `${Date.now()}-${++this._frameRequestCounter}`,
+      width: w,
+      height: h,
+      titleKey: String(title || '').toLowerCase().replace(/[^a-z0-9]+/g, '-'),
+    });
+
+    return { frameImageData, response, captureMethod };
+  }
+
+  /**
+   * ONNX-based face recognition via the offscreen document.
+   * Captures at 320x240 for speed and adaptively retries at 480x360 on wide shots
+   * when no faces are found at low resolution.
+   */
+  async _analyzeFrameONNX(video, castList, subtitleCue, recentDialogue, title = '', options = {}) {
+    const tStart = performance.now();
+
     try {
-      this._ctx.putImageData(frameImageData, 0, 0);
-      const frameDataUrl = this._canvas.toDataURL('image/jpeg', 0.80);
-      if (!frameDataUrl || frameDataUrl.length > 2_000_000) {
-        throw new Error('Captured frame is too large to send');
+      let { frameImageData, response, captureMethod } = await this._captureAndRecognize(video, 320, 240, title);
+
+      if (!frameImageData) {
+        console.warn('[wos:face-engine] Unable to capture usable video frame, falling back to dialogue/leads');
+        const fallback = this._fallbackHeuristic(castList, subtitleCue, recentDialogue);
+        fallback.durationMs = Math.round(performance.now() - tStart);
+        return fallback;
       }
 
-      const response = await chrome.runtime.sendMessage({
-        type: MSG.RECOGNIZE_FACES,
-        frameData: frameDataUrl,
-        frameFormat: 'jpeg-data-url',
-        requestId: `${Date.now()}-${++this._frameRequestCounter}`,
-        width: w,
-        height: h,
-        titleKey: String(title || '').toLowerCase().replace(/[^a-z0-9]+/g, '-'),
-      });
+      const vWidth = video.videoWidth || video.clientWidth || 640;
+      const now = Date.now();
+      const canHiResRetry =
+        response?.ok &&
+        (response.faceCount || 0) === 0 &&
+        vWidth >= 720 &&
+        (options.forceHiRes || now - this._lastHiResRetryAt > 6000);
+
+      if (canHiResRetry) {
+        this._lastHiResRetryAt = now;
+        const hiRes = await this._captureAndRecognize(video, 480, 360, title);
+        if (hiRes.response?.ok && (hiRes.response.faceCount || 0) > 0) {
+          response = hiRes.response;
+          captureMethod = hiRes.captureMethod;
+        }
+      }
 
       if (!response?.ok) {
         console.warn('[wos:face-engine] ONNX recognition response error:', response?.error);

@@ -15,9 +15,35 @@ import { computeEmbedding, initEmbedder } from './face-embedder.js';
 
 // In-memory index: Map<actorId, { embedding: Float32Array, name: string }>
 const castIndex = new Map();
+const titleLruCache = new Map();
+const TITLE_LRU_LIMIT = 3;
 
 // Currently indexed title key
 let currentTitleKey = null;
+
+function saveTitleLru(titleKey, entriesMap) {
+  if (!titleKey || !entriesMap || entriesMap.size === 0) return;
+  titleLruCache.delete(titleKey);
+  titleLruCache.set(titleKey, new Map(entriesMap));
+  if (titleLruCache.size > TITLE_LRU_LIMIT) {
+    const oldestKey = titleLruCache.keys().next().value;
+    titleLruCache.delete(oldestKey);
+  }
+}
+
+function loadTitleLru(titleKey) {
+  const cached = titleLruCache.get(titleKey);
+  if (!cached || cached.size === 0) return false;
+  // Refresh LRU recency
+  titleLruCache.delete(titleKey);
+  titleLruCache.set(titleKey, cached);
+  castIndex.clear();
+  for (const [id, data] of cached.entries()) {
+    castIndex.set(id, data);
+  }
+  currentTitleKey = titleKey;
+  return true;
+}
 
 // TTL for persistent cache: 14 days
 const CACHE_TTL_MS = 14 * 24 * 60 * 60 * 1000;
@@ -54,9 +80,14 @@ async function buildCastIndex(titleKey, castList, onProgress = null) {
     return { indexed: 0, total: 0, fromCache: false };
   }
 
-  // Already indexed for this title?
+  // Already indexed for this title (or hot in multi-tab LRU cache)?
   if (currentTitleKey === titleKey && castIndex.size > 0) {
+    saveTitleLru(titleKey, castIndex);
     console.log(`[wos:cast-index] In-memory index hit for "${titleKey}" (${castIndex.size} actors)`);
+    return { indexed: castIndex.size, total: castList.length, fromCache: true };
+  }
+  if (loadTitleLru(titleKey)) {
+    console.log(`[wos:cast-index] Multi-title LRU hit for "${titleKey}" (${castIndex.size} actors)`);
     return { indexed: castIndex.size, total: castList.length, fromCache: true };
   }
 
@@ -68,6 +99,7 @@ async function buildCastIndex(titleKey, castList, onProgress = null) {
       castIndex.set(id, data);
     }
     currentTitleKey = titleKey;
+    saveTitleLru(titleKey, castIndex);
     console.log(`[wos:cast-index] Loaded ${castIndex.size} cast embeddings from persistent cache for "${titleKey}"`);
     return { indexed: castIndex.size, total: castList.length, fromCache: true };
   }
@@ -102,9 +134,10 @@ async function buildCastIndex(titleKey, castList, onProgress = null) {
     }
   }
 
-  // Persist to storage
+  // Persist to storage & LRU
   await saveToStorage(titleKey);
   currentTitleKey = titleKey;
+  saveTitleLru(titleKey, castIndex);
   console.log(`[wos:cast-index] Indexing complete for "${titleKey}": ${indexed}/${toIndex.length} actors indexed`);
 
   return { indexed, total, fromCache: false };
@@ -270,12 +303,14 @@ export async function activateIndex(titleKey) {
     try { await indexingPromise; } catch (_) {}
   }
   if (currentTitleKey === titleKey && castIndex.size > 0) return true;
+  if (loadTitleLru(titleKey)) return true;
 
   const cached = await loadFromStorage(titleKey);
   if (!cached || cached.size === 0) return false;
   castIndex.clear();
   for (const [id, data] of cached.entries()) castIndex.set(id, data);
   currentTitleKey = titleKey;
+  saveTitleLru(titleKey, castIndex);
   return true;
 }
 
@@ -295,6 +330,7 @@ export function getCurrentTitleKey() {
  */
 export function clearIndex() {
   castIndex.clear();
+  titleLruCache.clear();
   currentTitleKey = null;
 }
 
@@ -402,7 +438,26 @@ function loadImage(url) {
     const timer = setTimeout(() => finish(null), 8000);
     img.crossOrigin = 'anonymous';
     img.onload = () => finish(img);
-    img.onerror = () => finish(null);
+    img.onerror = async () => {
+      try {
+        const res = await fetch(url);
+        if (!res.ok) return finish(null);
+        const blob = await res.blob();
+        const objUrl = URL.createObjectURL(blob);
+        const fallbackImg = new Image();
+        fallbackImg.onload = () => {
+          URL.revokeObjectURL(objUrl);
+          finish(fallbackImg);
+        };
+        fallbackImg.onerror = () => {
+          URL.revokeObjectURL(objUrl);
+          finish(null);
+        };
+        fallbackImg.src = objUrl;
+      } catch {
+        finish(null);
+      }
+    };
     img.src = url;
   });
 }

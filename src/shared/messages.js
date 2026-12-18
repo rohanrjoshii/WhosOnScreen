@@ -15,6 +15,7 @@ export const MSG = {
   GET_PERSON_DETAILS: 'wos:get-person-details',
   CAST_INDEXED:       'wos:cast-indexed',
   CAPTURE_VISIBLE_VIDEO: 'wos:capture-visible-video',
+  OPEN_SETTINGS:      'wos:open-settings',
 
   // ─── Content Script → Service Worker ───
   TITLE_DETECTED:   'wos:title-detected',

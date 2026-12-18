@@ -13,9 +13,19 @@
 let session = null;
 let ort = null;
 let initPromise = null;
+let embedQueue = Promise.resolve();
 
 const INPUT_SIZE = 112;
 const EMBEDDING_DIM = 512;
+const CHANNEL_SIZE = INPUT_SIZE * INPUT_SIZE;
+const INV_127_5 = 1 / 127.5;
+const reusableInputBuffer = new Float32Array(3 * CHANNEL_SIZE);
+
+function enqueueEmbed(fn) {
+  const run = embedQueue.then(fn, fn);
+  embedQueue = run.catch(() => {});
+  return run;
+}
 
 /**
  * Initialize the ONNX session (called once, kept alive).
@@ -58,37 +68,26 @@ export async function computeEmbedding(alignedFace) {
     throw new Error(`Expected ${INPUT_SIZE}×${INPUT_SIZE} input, got ${alignedFace.width}×${alignedFace.height}`);
   }
 
-  // Prepare input tensor: NCHW format, float32
-  // ArcFace expects: (pixel - 127.5) / 127.5 normalization
-  const pixels = alignedFace.data;
-  const channelSize = INPUT_SIZE * INPUT_SIZE;
-  const inputArray = new Float32Array(3 * channelSize);
+  return enqueueEmbed(async () => {
+    const pixels = alignedFace.data;
+    for (let i = 0; i < CHANNEL_SIZE; i++) {
+      const pi = i << 2;
+      reusableInputBuffer[i] = (pixels[pi] - 127.5) * INV_127_5;
+      reusableInputBuffer[CHANNEL_SIZE + i] = (pixels[pi + 1] - 127.5) * INV_127_5;
+      reusableInputBuffer[2 * CHANNEL_SIZE + i] = (pixels[pi + 2] - 127.5) * INV_127_5;
+    }
 
-  for (let i = 0; i < channelSize; i++) {
-    const pi = i * 4;
-    inputArray[i] = (pixels[pi] - 127.5) / 127.5;                      // R
-    inputArray[channelSize + i] = (pixels[pi + 1] - 127.5) / 127.5;    // G
-    inputArray[2 * channelSize + i] = (pixels[pi + 2] - 127.5) / 127.5; // B
-  }
+    const inputTensor = new ort.Tensor('float32', reusableInputBuffer, [1, 3, INPUT_SIZE, INPUT_SIZE]);
+    const results = await session.run({ [session.inputNames[0]]: inputTensor });
 
-  const inputTensor = new ort.Tensor('float32', inputArray, [1, 3, INPUT_SIZE, INPUT_SIZE]);
+    const outputName = session.outputNames[0];
+    const rawEmbedding = results[outputName].data;
+    if (!rawEmbedding || rawEmbedding.length !== EMBEDDING_DIM) {
+      throw new Error(`Unexpected embedding output: expected ${EMBEDDING_DIM} values, got ${rawEmbedding?.length || 0}`);
+    }
 
-  // Run inference — model input name varies by export
-  const inputName = session.inputNames[0];
-  const feeds = {};
-  feeds[inputName] = inputTensor;
-
-  const results = await session.run(feeds);
-
-  // Get the embedding output (first output tensor)
-  const outputName = session.outputNames[0];
-  const rawEmbedding = results[outputName].data;
-  if (!rawEmbedding || rawEmbedding.length !== EMBEDDING_DIM) {
-    throw new Error(`Unexpected embedding output: expected ${EMBEDDING_DIM} values, got ${rawEmbedding?.length || 0}`);
-  }
-
-  // L2-normalize the embedding
-  return l2Normalize(new Float32Array(rawEmbedding));
+    return l2Normalize(new Float32Array(rawEmbedding));
+  });
 }
 
 /**

@@ -136,13 +136,16 @@ function cleanTitleString(raw) {
     ''
   );
 
+  // Strip leading episode markers like "S1 E1 • " or "Ep 2 - "
+  str = str.replace(/^(?:S\d+\s*E\d+|Season\s*\d+\s*(?:Episode|Ep\.?)\s*\d+|Episode\s*\d+|Ep\.?\s*\d+)\s*[•·\-:|]\s*/i, '');
+
   // Strip quality & format tags
   // e.g. "Full Movie", "Full HD", "in HD", "All Episodes", "Episode 1", "Season 2"
   str = str.replace(
     /\s*(?:in\s+HD|Full\s+HD|Full\s+Movie|All\s+Episodes?|Online(?:\s+Free)?|Free\s+Streaming).*$/i,
     ''
   );
-  str = str.replace(/\s*(?:Season\s+\d+|Episode\s+\d+|S\d+\s*E\d+).*$/i, '');
+  str = str.replace(/\s*[-–|•:]?\s*(?:Season\s+\d+|Episode\s+\d+|Ep\.?\s*\d+|S\d+\s*E\d+).*$/i, '');
 
   // Remove trailing dashes or separators
   str = str.replace(/\s*[-–|•:]\s*$/, '').trim();

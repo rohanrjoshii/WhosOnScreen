@@ -211,7 +211,8 @@ export function sampleSubtitleHistory() {
 
 // Caption text changes far less often than the playback clock. Polling at
 // 750ms avoids repeatedly walking every selector on every page tick.
-setInterval(sampleSubtitleHistory, 750);
+const subtitleTimer = setInterval(sampleSubtitleHistory, 750);
+subtitleTimer?.unref?.();
 
 /**
  * Retrieve all dialogue spoken in the recent scene window (default 45s).

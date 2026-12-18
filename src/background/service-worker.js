@@ -151,7 +151,7 @@ chrome.tabs.onRemoved.addListener((tabId) => {
 });
 
 chrome.tabs.onUpdated.addListener((tabId, changeInfo) => {
-  if (changeInfo.status === 'loading') {
+  if (changeInfo.status === 'loading' || changeInfo.url) {
     setState(tabId, 'idle').catch(() => {});
   }
 });
@@ -308,6 +308,7 @@ async function runPipeline(tab) {
     title: castData?.title || detectedTitle || null,
     detectedTitle,
     titleKey,
+    alternates: castData?.alternates || [],
     platform: titleResponse?.platform || null,
     season: titleResponse?.season || null,
     episode: titleResponse?.episode || null,
@@ -392,7 +393,9 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   if (message.type === MSG.SEARCH_TITLE) {
     (async () => {
       try {
-        const castData = await tmdb.getCastForTitle(message.title, null, null);
+        const castData = message.tmdbId && message.mediaType
+          ? await tmdb.getCastForTitleById(message.tmdbId, message.mediaType, message.title)
+          : await tmdb.getCastForTitle(message.title, null, null);
         const needsKey = await tmdb.needsApiKey();
         const fullCast = castData?.cast || [];
 
@@ -407,6 +410,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
           data: {
             title: castData?.title || message.title,
             titleKey: fullCast.length > 0 ? titleKey : null,
+            alternates: castData?.alternates || [],
             matches: fullCast.slice(0, 3).map((p) => ({
               ...p,
               isSceneLead: true,
@@ -511,6 +515,12 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         total: message.total,
       }).catch(() => {});
     }
+    sendResponse({ ok: true });
+    return true;
+  }
+
+  if (message.type === MSG.OPEN_SETTINGS) {
+    chrome.runtime.openOptionsPage().catch(() => {});
     sendResponse({ ok: true });
     return true;
   }

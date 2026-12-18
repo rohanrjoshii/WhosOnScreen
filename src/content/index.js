@@ -21,6 +21,8 @@ document.querySelectorAll('wos-overlay, wos-floating-trigger').forEach((el) => {
 
   const faceEngine = new WOSFaceEngine();
   let lastDetectedTitle = null;
+  let lastIdentifiedUrl = window.location.href;
+  let navDebounceTimer = null;
 
   // Floating trigger button attached to video player
   const floatingTrigger = new WOSFloatingTrigger(() => toggleOverlay());
@@ -44,7 +46,8 @@ document.querySelectorAll('wos-overlay, wos-floating-trigger').forEach((el) => {
           overlay._fullCast,
           vInfo?.subtitleCue,
           vInfo?.recentDialogue,
-          overlay._indexTitleKey || overlay._title
+          overlay._indexTitleKey || overlay._title,
+          { forceHiRes: true }
         );
         if (faceResult && faceResult.matches && faceResult.matches.length > 0) {
           matches = faceResult.matches;
@@ -208,6 +211,7 @@ document.querySelectorAll('wos-overlay, wos-floating-trigger').forEach((el) => {
         }
         const seInfo = detectSeasonAndEpisode();
         const videoInfo = getActiveVideoInfo();
+        lastIdentifiedUrl = window.location.href;
 
         sendResponse({
           title: titleInfo.title || null,
@@ -215,8 +219,8 @@ document.querySelectorAll('wos-overlay, wos-floating-trigger').forEach((el) => {
           year: titleInfo.year || null,
           platform: titleInfo.platform || null,
           isNonMovieContent: !!titleInfo.isNonMovieContent,
-          season: seInfo.season || null,
-          episode: seInfo.episode || null,
+          season: titleInfo.season ?? seInfo.season ?? null,
+          episode: titleInfo.episode ?? seInfo.episode ?? null,
           videoInfo,
         });
         break;
@@ -267,13 +271,17 @@ document.querySelectorAll('wos-overlay, wos-floating-trigger').forEach((el) => {
           sendResponse({ ok: true, ignored: true });
           break;
         }
+        overlay._isIndexing = false;
         console.log(`[wos] Cast indexing complete (${message.indexed} actors). Re-scanning active frame...`);
         if (overlay.isOpen() && overlay._fullCast && overlay._fullCast.length > 0) {
           (async () => {
             if (overlay.currentView !== 'onscreen') return;
 
             const playerEl = getActivePlayerElement();
-            if (!playerEl) return;
+            if (!playerEl) {
+              overlay._renderCurrentView();
+              return;
+            }
 
             const vInfo = getActiveVideoInfo();
             try {
@@ -282,7 +290,8 @@ document.querySelectorAll('wos-overlay, wos-floating-trigger').forEach((el) => {
                 overlay._fullCast,
                 vInfo?.subtitleCue,
                 vInfo?.recentDialogue,
-                overlay._indexTitleKey || overlay._title
+                overlay._indexTitleKey || overlay._title,
+                { forceHiRes: true }
               );
 
               // Do not interrupt a profile or cast view if the user navigated
@@ -304,7 +313,10 @@ document.querySelectorAll('wos-overlay, wos-floating-trigger').forEach((el) => {
                   episode: overlay._episode,
                   videoInfo: vInfo,
                   durationMs: faceResult.durationMs || null,
+                  onnxReady: true,
                 });
+              } else {
+                overlay._renderCurrentView();
               }
             } catch (err) {
               console.warn('[wos] Initial scene scan failed:', err);
@@ -369,15 +381,46 @@ document.querySelectorAll('wos-overlay, wos-floating-trigger').forEach((el) => {
     }
   }, 2000);
 
+  // Refresh title detection when SPA sites (YouTube, Netflix, Prime, Hotstar) switch videos/episodes
+  function handlePlaybackNavigation() {
+    clearTimeout(navDebounceTimer);
+    navDebounceTimer = setTimeout(() => {
+      const currentUrl = window.location.href;
+      if (currentUrl === lastIdentifiedUrl) return;
+      lastIdentifiedUrl = currentUrl;
+      lastDetectedTitle = null;
+      resetSubtitleHistory();
+
+      if (overlay.isOpen()) {
+        overlay.setLoading('Detecting title…');
+        chrome.runtime.sendMessage({ type: MSG.REQUEST_IDENTIFY }).catch(() => {});
+      } else {
+        chrome.runtime.sendMessage({ type: MSG.RESET_STATE }).catch(() => {});
+      }
+    }, 550);
+  }
+
+  const onVideoPlaying = (e) => {
+    if (e.target && e.target.tagName === 'VIDEO' && window.location.href !== lastIdentifiedUrl) {
+      handlePlaybackNavigation();
+    }
+  };
+  window.addEventListener('yt-navigate-finish', handlePlaybackNavigation);
+  window.addEventListener('popstate', handlePlaybackNavigation);
+  document.addEventListener('playing', onVideoPlaying, true);
+
   window.__wosCleanup = () => {
     clearInterval(syncInterval);
-    stopSceneScan();
+    clearTimeout(navDebounceTimer);
     try { overlay.unmount(); } catch (_) {}
     try { floatingTrigger.unmount(); } catch (_) {}
     document.querySelectorAll('wos-overlay, wos-floating-trigger').forEach((el) => {
       try { el.remove(); } catch (_) {}
     });
     window.removeEventListener('keydown', keydownHandler, true);
+    window.removeEventListener('yt-navigate-finish', handlePlaybackNavigation);
+    window.removeEventListener('popstate', handlePlaybackNavigation);
+    document.removeEventListener('playing', onVideoPlaying, true);
     chrome.runtime.onMessage.removeListener(messageListener);
   };
 })();

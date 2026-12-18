@@ -738,12 +738,18 @@ export class TMDBClient {
     this._cachedKey = null;
   }
 
+  _normalizeApiKey(raw) {
+    let key = String(raw || '').trim().replace(/^["']|["']$/g, '').trim();
+    key = key.replace(/^Bearer\s+/i, '').trim();
+    return key;
+  }
+
   async getApiKey() {
     if (this._cachedKey) return this._cachedKey;
     try {
       const data = await chrome.storage.local.get(['tmdbApiKey']);
       if (data?.tmdbApiKey) {
-        this._cachedKey = data.tmdbApiKey.trim();
+        this._cachedKey = this._normalizeApiKey(data.tmdbApiKey);
         return this._cachedKey;
       }
     } catch (_) {}
@@ -761,7 +767,7 @@ export class TMDBClient {
   }
 
   async setApiKey(key) {
-    const cleaned = (key || '').trim();
+    const cleaned = this._normalizeApiKey(key);
     this._cachedKey = cleaned;
     this._titleCache.clear();
     this._personCache.clear();
@@ -796,87 +802,145 @@ export class TMDBClient {
     } catch (_) {}
 
     const key = await this.getApiKey();
+    const candidates = this._getQueryCandidates(normalized);
+
     if (!key || key === 'YOUR_TMDB_API_KEY') {
-      const demo = this._matchDemoTitle(normalized);
-      if (demo) {
-        this._titleCache.set(cacheKey, demo);
-        return demo;
-      }
-      return null;
+      return this._fallbackCast(normalized, candidates, year, type, season, episode, cacheKey);
     }
 
     try {
-      const result = await this._searchTitle(normalized, year, type, key);
-      if (!result) {
-        return this._matchDemoTitle(normalized);
+      let searchMatch = null;
+      for (const candidate of candidates) {
+        searchMatch = await this._searchTitle(candidate, year, type, key);
+        if (searchMatch?.best) break;
+      }
+      if (!searchMatch?.best) {
+        return this._fallbackCast(normalized, candidates, year, type, season, episode, cacheKey);
       }
 
-      let castList = [];
-
-      // If TV show and specific season/episode detected, fetch episode credits!
-      if (result.media_type === 'tv' && season && episode) {
-        try {
-          const epCredits = await this._get(
-            `/tv/${result.id}/season/${season}/episode/${episode}/credits`,
-            {},
-            key
-          );
-          castList = [
-            ...(epCredits.cast || []),
-            ...(epCredits.guest_stars || []),
-          ];
-        } catch (err) {
-          console.warn('[wos] Episode credits failed, falling back to show credits:', err);
-        }
+      const data = await this._buildCastPayload(
+        searchMatch.best,
+        searchMatch.alternates || [],
+        normalized,
+        season,
+        episode,
+        key
+      );
+      if (!data || data.cast.length === 0) {
+        return this._fallbackCast(normalized, candidates, year, type, season, episode, cacheKey);
       }
-
-      // Fallback to series/movie credits if episode credits empty
-      if (castList.length === 0) {
-        const credits = await this._fetchCredits(result.id, result.media_type, key);
-        castList = credits.cast || [];
-      }
-
-      const cast = castList.slice(0, 35).map((person) => {
-        const character = person.character || person.roles?.[0]?.character || '';
-        const isChild = isChildRole(character);
-        return {
-          id: person.id,
-          name: person.name,
-          character,
-          profilePath: person.profile_path,
-          profileUrl: person.profile_path
-            ? `${IMG_BASE}/w185${person.profile_path}`
-            : null,
-          profileUrlLarge: person.profile_path
-            ? `${IMG_BASE}/h632${person.profile_path}`
-            : null,
-          order: person.order ?? 999,
-          knownFor: '',
-          isChildActor: isChild,
-          tag: isChild ? (character.toLowerCase().includes('young') ? 'Young' : 'Child Actor') : null,
-        };
-      });
-
-      // Keep the first result intentionally lean. Fetching two endpoints for
-      // every visible cast member made an initial open wait on up to twenty
-      // network requests. Biography, credits, and birthday are only needed
-      // after someone opens a profile, where getPersonDetails() loads them on
-      // demand and caches the result.
-
-      const data = {
-        title: result.title || result.name || normalized,
-        id: result.id,
-        type: result.media_type,
-        cast,
-      };
 
       this._titleCache.set(cacheKey, data);
       persistentCache.set('cast_' + cacheKey, data).catch(() => {});
       return data;
     } catch (err) {
-      console.warn('[wos] TMDB API error, attempting demo fallback:', err.message);
-      return this._matchDemoTitle(normalized);
+      console.warn('[wos] TMDB API error, attempting fallback lookup:', err.message);
+      return this._fallbackCast(normalized, candidates, year, type, season, episode, cacheKey);
     }
+  }
+
+  async getCastForTitleById(titleId, mediaType, titleHint = '', season = null, episode = null) {
+    const idNum = Number(titleId);
+    const type = mediaType === 'tv' ? 'tv' : 'movie';
+    if (!idNum || Number.isNaN(idNum)) return null;
+
+    const cacheKey = `id:${type}:${idNum}|${season || ''}|${episode || ''}`;
+    if (this._titleCache.has(cacheKey)) {
+      return this._titleCache.get(cacheKey);
+    }
+
+    const key = await this.getApiKey();
+    if (!key || key === 'YOUR_TMDB_API_KEY') return null;
+
+    try {
+      const details = await this._get(`/${type}/${idNum}`, {}, key);
+      const target = {
+        id: idNum,
+        media_type: type,
+        title: details?.title || titleHint,
+        name: details?.name || titleHint,
+      };
+      const data = await this._buildCastPayload(target, [], titleHint || target.title || target.name, season, episode, key);
+      if (data?.cast?.length > 0) {
+        this._titleCache.set(cacheKey, data);
+        persistentCache.set('cast_' + cacheKey, data).catch(() => {});
+      }
+      return data;
+    } catch (err) {
+      console.warn('[wos] getCastForTitleById failed:', err.message);
+      return null;
+    }
+  }
+
+  async _buildCastPayload(result, alternates, fallbackTitle, season, episode, key) {
+    let castList = [];
+
+    // If TV show and specific season/episode detected, fetch episode credits!
+    if (result.media_type === 'tv' && season && episode) {
+      try {
+        const epCredits = await this._get(
+          `/tv/${result.id}/season/${season}/episode/${episode}/credits`,
+          {},
+          key
+        );
+        castList = [
+          ...(epCredits.cast || []),
+          ...(epCredits.guest_stars || []),
+        ];
+      } catch (err) {
+        console.warn('[wos] Episode credits failed, falling back to show credits:', err);
+      }
+    }
+
+    // Fallback to series/movie credits if episode credits empty
+    if (castList.length === 0) {
+      const credits = await this._fetchCredits(result.id, result.media_type, key);
+      castList = credits.cast || [];
+    }
+
+    const cast = castList.slice(0, 35).map((person) => {
+      const character = person.character || person.roles?.[0]?.character || '';
+      const isChild = isChildRole(character);
+      return {
+        id: person.id,
+        name: person.name,
+        character,
+        profilePath: person.profile_path,
+        profileUrl: person.profile_path
+          ? `${IMG_BASE}/w185${person.profile_path}`
+          : null,
+        profileUrlLarge: person.profile_path
+          ? `${IMG_BASE}/h632${person.profile_path}`
+          : null,
+        order: person.order ?? 999,
+        knownFor: '',
+        isChildActor: isChild,
+        tag: isChild ? (character.toLowerCase().includes('young') ? 'Young' : 'Child Actor') : null,
+      };
+    });
+
+    return {
+      title: result.title || result.name || fallbackTitle,
+      id: result.id,
+      type: result.media_type,
+      alternates,
+      cast,
+    };
+  }
+
+  async _fallbackCast(normalized, candidates, year, type, season, episode, cacheKey) {
+    const demo = this._matchDemoTitle(normalized);
+    if (demo) {
+      this._titleCache.set(cacheKey, demo);
+      return demo;
+    }
+    const publicData = await this._fetchFreePublicCast(candidates, year, type, season, episode);
+    if (publicData && publicData.cast?.length > 0) {
+      this._titleCache.set(cacheKey, publicData);
+      persistentCache.set('cast_' + cacheKey, publicData).catch(() => {});
+      return publicData;
+    }
+    return null;
   }
 
   async getPersonDetails(personId, personName) {
@@ -888,7 +952,7 @@ export class TMDBClient {
     }
 
     try {
-      const persisted = await persistentCache.get('person_' + idStr);
+      const persisted = await persistentCache.get('person_v2_' + idStr);
       if (persisted) {
         this._personCache.set(idStr, persisted);
         return persisted;
@@ -913,9 +977,10 @@ export class TMDBClient {
         }
 
         if (realPersonId && Number(realPersonId) > 0) {
-          const [person, creditsData] = await Promise.all([
+          const [person, creditsData, wikiHeight] = await Promise.all([
             this._get(`/person/${realPersonId}`, {}, key),
             this._get(`/person/${realPersonId}/combined_credits`, {}, key).catch(() => ({})),
+            cleanName ? this._fetchWikipediaHeightCm(cleanName).catch(() => null) : Promise.resolve(null),
           ]);
 
           const birthDate = person.birthday ? new Date(person.birthday) : null;
@@ -925,9 +990,18 @@ export class TMDBClient {
             age = Math.floor((endDate - birthDate) / (365.25 * 24 * 60 * 60 * 1000));
           }
 
+          const allCastCredits = (creditsData.cast || []).filter(
+            (c) => (c.title || c.name) && !c.character?.toLowerCase().includes('self')
+          );
+
+          const heightCm =
+            wikiHeight ||
+            extractHeightFromText(person.biography || '') ||
+            (await this._fetchActorHeightCm(person.name, person.imdb_id || null));
+          const stats = computeCareerStats(allCastCredits);
+
           // Filter and sort by popularity + vote count to surface truly famous works
-          const rawCredits = (creditsData.cast || [])
-            .filter((c) => (c.title || c.name) && !c.character?.toLowerCase().includes('self'))
+          const rawCredits = [...allCastCredits]
             .sort((a, b) => {
               const scoreA = (b.popularity || 0) * 0.7 + (b.vote_count || 0) * 0.3;
               const scoreB = (a.popularity || 0) * 0.7 + (a.vote_count || 0) * 0.3;
@@ -956,6 +1030,7 @@ export class TMDBClient {
             birthday: person.birthday || null,
             deathday: person.deathday || null,
             age,
+            heightCm,
             placeOfBirth: person.place_of_birth || null,
             imdbId: person.imdb_id || null,
             profileUrlLarge: person.profile_path
@@ -965,11 +1040,12 @@ export class TMDBClient {
               ? `${IMG_BASE}/w185${person.profile_path}`
               : null,
             knownForDepartment: person.known_for_department || 'Acting',
+            stats,
             credits,
           };
 
           this._personCache.set(idStr, details);
-          persistentCache.set('person_' + idStr, details).catch(() => {});
+          persistentCache.set('person_v2_' + idStr, details).catch(() => {});
           return details;
         }
       } catch (err) {
@@ -980,23 +1056,57 @@ export class TMDBClient {
     // 2. Demo data lookup by person ID
     if (DEMO_PERSONS[idStr]) {
       const demoPerson = JSON.parse(JSON.stringify(DEMO_PERSONS[idStr]));
+      demoPerson.heightCm = await this._fetchActorHeightCm(
+        demoPerson.name,
+        demoPerson.imdbId || null,
+        demoPerson.biography || ''
+      );
+      demoPerson.stats = computeCareerStats(demoPerson.credits || []);
       this._personCache.set(idStr, demoPerson);
       return demoPerson;
     }
 
-    // 3. Demo data lookup by actor name
+    // 3. Keyless live person lookups (TVMaze / Wikidata + Wikipedia)
+    if (idStr.startsWith('tvmaze:')) {
+      const tvMazeDetails = await this._getTvMazePersonDetails(idStr.slice(7), cleanName);
+      if (tvMazeDetails) {
+        this._personCache.set(idStr, tvMazeDetails);
+        persistentCache.set('person_v2_' + idStr, tvMazeDetails).catch(() => {});
+        return tvMazeDetails;
+      }
+    }
+    if (idStr.startsWith('wd:')) {
+      const wdDetails = await this._getWikidataPersonDetails(idStr.slice(3), cleanName);
+      if (wdDetails) {
+        this._personCache.set(idStr, wdDetails);
+        persistentCache.set('person_v2_' + idStr, wdDetails).catch(() => {});
+        return wdDetails;
+      }
+    }
+
+    // 4. Demo data lookup by actor name
     if (cleanName) {
       const lowerName = cleanName.toLowerCase();
       for (const p of Object.values(DEMO_PERSONS)) {
         if (p.name.toLowerCase() === lowerName || p.name.toLowerCase().includes(lowerName)) {
           const match = JSON.parse(JSON.stringify(p));
+          match.heightCm = await this._fetchActorHeightCm(match.name, match.imdbId || null, match.biography || '');
+          match.stats = computeCareerStats(match.credits || []);
           this._personCache.set(idStr, match);
           return match;
         }
       }
+
+      // 5. Fallback TVMaze person search by name
+      const byName = await this._searchTvMazePersonByName(cleanName);
+      if (byName) {
+        this._personCache.set(idStr, byName);
+        persistentCache.set('person_v2_' + idStr, byName).catch(() => {});
+        return byName;
+      }
     }
 
-    // 4. Clean fallback profile
+    // 6. Clean fallback profile
     return this._createFallbackPerson(personId, personName);
   }
 
@@ -1034,36 +1144,113 @@ export class TMDBClient {
     };
   }
 
+  _normalizeMatchKey(raw) {
+    return String(raw || '')
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .toLowerCase()
+      .replace(/[^a-z0-9\s]/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim();
+  }
+
   _matchDemoTitle(rawTitle) {
-    const lower = String(rawTitle || '').toLowerCase().trim();
-    if (lower.length < 4) return null;
+    const normalized = this._normalizeMatchKey(rawTitle);
+    if (normalized.length < 4) return null;
     for (const [k, v] of Object.entries(DEMO_TITLES)) {
-      if (lower === k || lower.includes(k) || (lower.length >= 6 && k.includes(lower))) {
+      const normKey = this._normalizeMatchKey(k);
+      if (normalized === normKey || normalized.includes(normKey) || (normalized.length >= 6 && normKey.includes(normalized))) {
         return JSON.parse(JSON.stringify(v));
       }
     }
     return null;
   }
 
+  _scoreTitleResult(item, normalizedQuery, targetYear = null, targetType = null) {
+    const itemTitle = this._normalizeMatchKey(item.title || item.name || '');
+    const origTitle = this._normalizeMatchKey(item.original_title || item.original_name || '');
+    let score = 0;
+
+    if (itemTitle === normalizedQuery || origTitle === normalizedQuery) {
+      score += 100;
+    } else if (itemTitle.startsWith(normalizedQuery) || normalizedQuery.startsWith(itemTitle)) {
+      score += 55;
+    } else if (itemTitle.includes(normalizedQuery)) {
+      score += 35;
+    }
+
+    const itemYearStr = (item.release_date || item.first_air_date || '').slice(0, 4);
+    const itemYear = itemYearStr ? Number(itemYearStr) : null;
+    if (targetYear && itemYear) {
+      if (itemYear === Number(targetYear)) score += 45;
+      else if (Math.abs(itemYear - Number(targetYear)) <= 1) score += 18;
+    }
+    if (targetType && item.media_type === targetType) {
+      score += 15;
+    }
+    if (item.poster_path) score += 8;
+
+    const votes = Number(item.vote_count || 0);
+    const pop = Number(item.popularity || 0);
+    score += Math.min(60, Math.log10(votes + 1) * 16) + Math.min(40, pop * 0.45);
+    return score;
+  }
+
+  _rankSearchResults(results, query, year, type) {
+    const normalizedQuery = this._normalizeMatchKey(query);
+    const unique = new Map();
+    for (const item of results) {
+      if (!item?.id) continue;
+      const mType = item.media_type === 'tv' || item.media_type === 'movie'
+        ? item.media_type
+        : (type === 'tv' || type === 'movie' ? type : (item.first_air_date && !item.release_date ? 'tv' : 'movie'));
+      const key = `${mType}:${item.id}`;
+      if (!unique.has(key)) {
+        unique.set(key, { ...item, media_type: mType });
+      }
+    }
+
+    const scored = Array.from(unique.values()).sort(
+      (a, b) => this._scoreTitleResult(b, normalizedQuery, year, type) - this._scoreTitleResult(a, normalizedQuery, year, type)
+    );
+    if (scored.length === 0) return null;
+
+    const best = scored[0];
+    const alternates = scored.slice(1, 4).map((r) => ({
+      id: r.id,
+      title: r.title || r.name,
+      type: r.media_type,
+      year: (r.release_date || r.first_air_date || '').slice(0, 4) || null,
+    }));
+    return { best, alternates };
+  }
+
   async _searchTitle(query, year, type, apiKey) {
+    const collected = [];
     if (type === 'movie' || type === 'tv') {
       const data = await this._get(
         `/search/${type}`,
         { query, ...(year ? { year } : {}) },
         apiKey
       );
-      const result = data.results?.[0];
-      if (result) {
-        result.media_type = type;
-        return result;
+      if (data.results?.length) {
+        collected.push(...data.results.map((r) => ({ ...r, media_type: type })));
+      } else if (year) {
+        const retryNoYear = await this._get(`/search/${type}`, { query }, apiKey);
+        if (retryNoYear.results?.length) {
+          collected.push(...retryNoYear.results.map((r) => ({ ...r, media_type: type })));
+        }
       }
     }
 
-    const data = await this._get('/search/multi', { query }, apiKey);
-    return (
-      data.results?.find((r) => r.media_type === 'movie' || r.media_type === 'tv') ||
-      null
-    );
+    // Also pull /search/multi if typed search yielded < 2 candidates or none, so remakes / cross-media hits surface
+    if (collected.length < 2) {
+      const multi = await this._get('/search/multi', { query }, apiKey);
+      const valid = (multi.results || []).filter((r) => r.media_type === 'movie' || r.media_type === 'tv');
+      collected.push(...valid);
+    }
+
+    return this._rankSearchResults(collected, query, year, type);
   }
 
   async _fetchCredits(titleId, type, apiKey) {
@@ -1100,6 +1287,630 @@ export class TMDBClient {
     }
     return res.json();
   }
+
+  // ─── Keyless Live Fallbacks (TVMaze + Wikidata + Wikipedia) ──────────────
+
+  _getQueryCandidates(rawTitle) {
+    const full = String(rawTitle || '').trim();
+    if (!full) return [];
+    const seen = new Set([full]);
+    const list = [full];
+
+    const parts = full.split(/\s*(?:\||—|–| - |: )\s*/);
+    if (parts.length > 1) {
+      const prefix = parts[0].trim();
+      if (prefix.length >= 2 && !seen.has(prefix)) {
+        seen.add(prefix);
+        list.push(prefix);
+      }
+    }
+    return list;
+  }
+
+  async _fetchJson(url, timeoutMs = 6000) {
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
+    try {
+      const res = await fetch(url, { signal: controller.signal });
+      if (!res.ok) return null;
+      return await res.json();
+    } catch {
+      return null;
+    } finally {
+      clearTimeout(timeoutId);
+    }
+  }
+
+  async _fetchFreePublicCast(candidates, year, type, season = null, episode = null) {
+    for (const query of candidates) {
+      if (type === 'movie') {
+        const wd = await this._searchWikidataCast(query, 'movie');
+        if (wd?.cast?.length) return wd;
+        const tvm = await this._searchTvMazeCast(query, season, episode);
+        if (tvm?.cast?.length) return tvm;
+      } else {
+        const tvm = await this._searchTvMazeCast(query, season, episode);
+        if (tvm?.cast?.length) return tvm;
+        const wd = await this._searchWikidataCast(query, type);
+        if (wd?.cast?.length) return wd;
+      }
+    }
+    return null;
+  }
+
+  async _searchTvMazeCast(query, season = null, episode = null) {
+    let show = await this._fetchJson(
+      `https://api.tvmaze.com/singlesearch/shows?q=${encodeURIComponent(query)}&embed=cast`
+    );
+    if (!show) {
+      const results = await this._fetchJson(
+        `https://api.tvmaze.com/search/shows?q=${encodeURIComponent(query)}`
+      );
+      const firstId = results?.[0]?.show?.id;
+      if (firstId) {
+        show = await this._fetchJson(`https://api.tvmaze.com/shows/${firstId}?embed=cast`);
+      }
+    }
+    if (!show?.id) return null;
+
+    let rawCast = Array.isArray(show._embedded?.cast) ? show._embedded.cast : [];
+
+    // Include episode guest cast when specific season/episode are known
+    if (season && episode) {
+      const ep = await this._fetchJson(
+        `https://api.tvmaze.com/shows/${show.id}/episodebynumber?season=${season}&number=${episode}`
+      );
+      if (ep?.id) {
+        const guest = await this._fetchJson(`https://api.tvmaze.com/episodes/${ep.id}/guestcast`);
+        if (Array.isArray(guest) && guest.length > 0) {
+          const seenIds = new Set(rawCast.map((c) => c.person?.id).filter(Boolean));
+          for (const g of guest) {
+            if (g.person?.id && !seenIds.has(g.person.id)) {
+              rawCast.push(g);
+              seenIds.add(g.person.id);
+            }
+          }
+        }
+      }
+    }
+
+    const cast = rawCast
+      .filter((entry) => entry?.person?.name)
+      .slice(0, 35)
+      .map((entry, idx) => {
+        const p = entry.person;
+        const character = entry.character?.name || '';
+        const imgMedium = ensureHttps(p.image?.medium || entry.character?.image?.medium || null);
+        const imgOrig = ensureHttps(p.image?.original || entry.character?.image?.original || imgMedium);
+        const isChild = isChildRole(character);
+        return {
+          id: `tvmaze:${p.id}`,
+          name: p.name,
+          character,
+          profilePath: null,
+          profileUrl: imgMedium,
+          profileUrlLarge: imgOrig,
+          order: idx,
+          knownFor: show.name || '',
+          birthday: p.birthday || null,
+          deathday: p.deathday || null,
+          age: computeAge(p.birthday, p.deathday),
+          placeOfBirth: p.country?.name || null,
+          isChildActor: isChild,
+          tag: isChild ? (character.toLowerCase().includes('young') ? 'Young' : 'Child Actor') : null,
+        };
+      });
+
+    if (cast.length === 0) return null;
+
+    return {
+      title: show.name || query,
+      id: `tvmaze-${show.id}`,
+      type: 'tv',
+      cast,
+    };
+  }
+
+  async _getTvMazePersonDetails(personId, fallbackName) {
+    const idNum = Number(personId);
+    if (!idNum) return null;
+    const [person, credits] = await Promise.all([
+      this._fetchJson(`https://api.tvmaze.com/people/${idNum}`),
+      this._fetchJson(`https://api.tvmaze.com/people/${idNum}/castcredits?embed[]=show&embed[]=character`),
+    ]);
+    if (!person?.name) return null;
+
+    const seenShows = new Set();
+    const allShowCredits = (Array.isArray(credits) ? credits : [])
+      .map((c) => {
+        const show = c._embedded?.show;
+        if (!show?.id || seenShows.has(show.id)) return null;
+        seenShows.add(show.id);
+        return {
+          id: show.id,
+          title: show.name,
+          mediaType: 'tv',
+          role: c._embedded?.character?.name || 'Cast',
+          year: show.premiered ? show.premiered.slice(0, 4) : '',
+          rating: show.rating?.average ? Math.round(show.rating.average * 10) / 10 : null,
+          posterUrl: ensureHttps(show.image?.medium || null),
+          popularity: show.weight || 0,
+        };
+      })
+      .filter(Boolean);
+
+    const mappedCredits = [...allShowCredits]
+      .sort((a, b) => (b.popularity || 0) - (a.popularity || 0))
+      .slice(0, 12);
+
+    const [wikiBio, heightCm] = await Promise.all([
+      this._fetchWikipediaSummary(person.name),
+      this._fetchActorHeightCm(person.name, null),
+    ]);
+
+    return {
+      id: `tvmaze:${person.id}`,
+      name: person.name || fallbackName || 'Actor',
+      biography: wikiBio || `${person.name} is an actor featured in TV credits including ${mappedCredits.slice(0, 3).map((c) => c.title).join(', ') || 'this series'}.`,
+      birthday: person.birthday || null,
+      deathday: person.deathday || null,
+      age: computeAge(person.birthday, person.deathday),
+      heightCm,
+      placeOfBirth: person.country?.name || null,
+      imdbId: null,
+      profileUrl: ensureHttps(person.image?.medium || null),
+      profileUrlLarge: ensureHttps(person.image?.original || person.image?.medium || null),
+      knownForDepartment: 'Acting',
+      stats: computeCareerStats(allShowCredits),
+      credits: mappedCredits,
+    };
+  }
+
+  async _searchTvMazePersonByName(name) {
+    const results = await this._fetchJson(
+      `https://api.tvmaze.com/search/people?q=${encodeURIComponent(name)}`
+    );
+    const first = results?.[0]?.person;
+    if (!first?.id) return null;
+    return this._getTvMazePersonDetails(first.id, name);
+  }
+
+  async _searchWikidataCast(query, typeHint = null) {
+    const search = await this._fetchJson(
+      `https://www.wikidata.org/w/api.php?action=wbsearchentities&search=${encodeURIComponent(query)}&language=en&limit=6&format=json&origin=*`
+    );
+    const ids = (search?.search || []).map((item) => item.id).filter(Boolean);
+    if (ids.length === 0) return null;
+
+    const entitiesResp = await this._fetchJson(
+      `https://www.wikidata.org/w/api.php?action=wbgetentities&ids=${ids.join('|')}&props=labels|descriptions|claims&languages=en&format=json&origin=*`
+    );
+    const entities = entitiesResp?.entities || {};
+
+    const FILM_QIDS = new Set(['Q11424', 'Q24862', 'Q202866', 'Q506240']);
+    const TV_QIDS = new Set(['Q5398426', 'Q1259759', 'Q117467246', 'Q21191270']);
+
+    let chosen = null;
+    for (const id of ids) {
+      const ent = entities[id];
+      if (!ent?.claims?.P161?.length) continue;
+      const instanceIds = (ent.claims.P31 || [])
+        .map((c) => c?.mainsnak?.datavalue?.value?.id)
+        .filter(Boolean);
+      const isFilm = instanceIds.some((q) => FILM_QIDS.has(q));
+      const isTv = instanceIds.some((q) => TV_QIDS.has(q));
+      if (typeHint === 'movie' && !isFilm) continue;
+      if (typeHint === 'tv' && !isTv) continue;
+      if (isFilm || isTv) {
+        chosen = { ent, mediaType: isTv ? 'tv' : 'movie' };
+        break;
+      }
+    }
+    if (!chosen) {
+      for (const id of ids) {
+        const ent = entities[id];
+        if (ent?.claims?.P161?.length) {
+          chosen = { ent, mediaType: typeHint === 'tv' ? 'tv' : 'movie' };
+          break;
+        }
+      }
+    }
+    if (!chosen) return null;
+
+    const castClaims = (chosen.ent.claims.P161 || []).slice(0, 24);
+    const actorIds = [];
+    const roleIdByActor = new Map();
+    const roleIds = new Set();
+
+    for (const claim of castClaims) {
+      const actorId = claim?.mainsnak?.datavalue?.value?.id;
+      if (!actorId) continue;
+      actorIds.push(actorId);
+      const roleQid = claim?.qualifiers?.P453?.[0]?.datavalue?.value?.id;
+      if (roleQid) {
+        roleIdByActor.set(actorId, roleQid);
+        roleIds.add(roleQid);
+      }
+    }
+    if (actorIds.length === 0) return null;
+
+    const allIdsToFetch = Array.from(new Set([...actorIds, ...Array.from(roleIds).slice(0, 24)]));
+    const detailsResp = await this._fetchJson(
+      `https://www.wikidata.org/w/api.php?action=wbgetentities&ids=${allIdsToFetch.slice(0, 48).join('|')}&props=labels|descriptions|claims&languages=en&format=json&origin=*`
+    );
+    const detailMap = detailsResp?.entities || {};
+
+    const cast = actorIds
+      .map((actorId, idx) => {
+        const actor = detailMap[actorId];
+        const actorName = actor?.labels?.en?.value;
+        if (!actorName) return null;
+
+        const roleQid = roleIdByActor.get(actorId);
+        const character = roleQid ? detailMap[roleQid]?.labels?.en?.value || '' : '';
+        const imageFile = actor?.claims?.P18?.[0]?.mainsnak?.datavalue?.value || null;
+        const profileUrl = imageFile
+          ? `https://commons.wikimedia.org/wiki/Special:FilePath/${encodeURIComponent(imageFile.replace(/ /g, '_'))}?width=240`
+          : null;
+        const profileUrlLarge = imageFile
+          ? `https://commons.wikimedia.org/wiki/Special:FilePath/${encodeURIComponent(imageFile.replace(/ /g, '_'))}?width=500`
+          : null;
+        const rawDob = actor?.claims?.P569?.[0]?.mainsnak?.datavalue?.value?.time || null;
+        const birthday = parseWikidataDate(rawDob);
+        const imdbId = actor?.claims?.P345?.[0]?.mainsnak?.datavalue?.value || null;
+        const isChild = isChildRole(character);
+
+        return {
+          id: `wd:${actorId}`,
+          name: actorName,
+          character,
+          profilePath: null,
+          profileUrl,
+          profileUrlLarge,
+          order: idx,
+          knownFor: chosen.ent.labels?.en?.value || query,
+          birthday,
+          age: computeAge(birthday, null),
+          imdbId,
+          isChildActor: isChild,
+          tag: isChild ? (character.toLowerCase().includes('young') ? 'Young' : 'Child Actor') : null,
+        };
+      })
+      .filter(Boolean);
+
+    if (cast.length === 0) return null;
+
+    return {
+      title: chosen.ent.labels?.en?.value || query,
+      id: `wd-${chosen.ent.id}`,
+      type: chosen.mediaType,
+      cast,
+    };
+  }
+
+  async _getWikidataPersonDetails(qid, fallbackName) {
+    if (!/^Q\d+$/i.test(qid)) return null;
+    const resp = await this._fetchJson(
+      `https://www.wikidata.org/w/api.php?action=wbgetentities&ids=${qid}&props=labels|descriptions|claims|sitelinks&languages=en&format=json&origin=*`
+    );
+    const ent = resp?.entities?.[qid];
+    if (!ent) return null;
+
+    const name = ent.labels?.en?.value || fallbackName || 'Actor';
+    const imageFile = ent.claims?.P18?.[0]?.mainsnak?.datavalue?.value || null;
+    const birthday = parseWikidataDate(ent.claims?.P569?.[0]?.mainsnak?.datavalue?.value?.time || null);
+    const deathday = parseWikidataDate(ent.claims?.P570?.[0]?.mainsnak?.datavalue?.value?.time || null);
+    const imdbId = ent.claims?.P345?.[0]?.mainsnak?.datavalue?.value || null;
+    const heightCm = parseWikidataHeightCm(ent.claims?.P2048?.[0]);
+    const wikiTitle = ent.sitelinks?.enwiki?.title || name;
+    const wikiBio = await this._fetchWikipediaSummary(wikiTitle);
+
+    return {
+      id: `wd:${qid}`,
+      name,
+      biography: wikiBio || ent.descriptions?.en?.value || `${name} is an actor.`,
+      birthday,
+      deathday,
+      age: computeAge(birthday, deathday),
+      heightCm,
+      placeOfBirth: null,
+      imdbId,
+      profileUrl: imageFile
+        ? `https://commons.wikimedia.org/wiki/Special:FilePath/${encodeURIComponent(imageFile.replace(/ /g, '_'))}?width=240`
+        : null,
+      profileUrlLarge: imageFile
+        ? `https://commons.wikimedia.org/wiki/Special:FilePath/${encodeURIComponent(imageFile.replace(/ /g, '_'))}?width=500`
+        : null,
+      knownForDepartment: 'Acting',
+      credits: [],
+    };
+  }
+
+  async _fetchWikipediaHeightCm(actorName) {
+    if (!actorName) return null;
+    const data = await this._fetchJson(
+      `https://en.wikipedia.org/w/api.php?action=query&prop=revisions&rvprop=content&rvsection=0&redirects=1&titles=${encodeURIComponent(actorName)}&format=json&origin=*`,
+      2600
+    );
+    const pages = data?.query?.pages || {};
+    const firstPage = Object.values(pages)[0];
+    const wikitext = firstPage?.revisions?.[0]?.['*'] || firstPage?.revisions?.[0]?.slots?.main?.['*'] || '';
+    return wikitext ? extractHeightFromWikitext(wikitext) : null;
+  }
+
+  async _fetchActorHeightCm(actorName, imdbId = null, biography = '') {
+    const bioHeight = extractHeightFromText(biography);
+    if (bioHeight) return bioHeight;
+
+    // Run Wikidata SPARQL (by IMDb ID), Wikipedia section-0 infobox, and Wikidata entity search in parallel
+    const tasks = [];
+
+    if (imdbId && /^nm\d+$/.test(imdbId)) {
+      const sparql = `SELECT ?m WHERE { ?item wdt:P345 "${imdbId}" . ?item p:P2048/psn:P2048/wikibase:quantityAmount ?m . } LIMIT 1`;
+      tasks.push(
+        this._fetchJson(
+          `https://query.wikidata.org/sparql?format=json&query=${encodeURIComponent(sparql)}`,
+          2600
+        ).then((data) => {
+          const meters = Number(data?.results?.bindings?.[0]?.m?.value);
+          const cm = Number.isFinite(meters) ? Math.round(meters * 100) : null;
+          return cm && cm >= 100 && cm <= 240 ? cm : null;
+        })
+      );
+    }
+
+    if (actorName) {
+      tasks.push(this._fetchWikipediaHeightCm(actorName));
+      tasks.push(
+        this._fetchJson(
+          `https://www.wikidata.org/w/api.php?action=wbsearchentities&search=${encodeURIComponent(actorName)}&language=en&limit=4&format=json&origin=*`,
+          2600
+        ).then(async (search) => {
+          const ids = (search?.search || []).map((r) => r.id).filter(Boolean);
+          if (ids.length === 0) return null;
+          const entitiesResp = await this._fetchJson(
+            `https://www.wikidata.org/w/api.php?action=wbgetentities&ids=${ids.join('|')}&props=claims&format=json&origin=*`,
+            2600
+          );
+          const entities = entitiesResp?.entities || {};
+          for (const id of ids) {
+            const claims = entities[id]?.claims;
+            if (!claims?.P2048?.[0]) continue;
+            const isHuman = (claims.P31 || []).some((c) => c?.mainsnak?.datavalue?.value?.id === 'Q5');
+            if (!isHuman) continue;
+            const cm = parseWikidataHeightCm(claims.P2048[0]);
+            if (cm) return cm;
+          }
+          return null;
+        })
+      );
+    }
+
+    if (tasks.length === 0) return null;
+    const results = await Promise.allSettled(tasks);
+    for (const r of results) {
+      if (r.status === 'fulfilled' && r.value) return r.value;
+    }
+    return null;
+  }
+
+  async _fetchWikipediaSummary(title) {
+    if (!title) return '';
+    const data = await this._fetchJson(
+      `https://en.wikipedia.org/api/rest_v1/page/summary/${encodeURIComponent(title.replace(/ /g, '_'))}`,
+      4500
+    );
+    return data?.extract || '';
+  }
+}
+
+function ensureHttps(url) {
+  if (!url) return null;
+  return String(url).replace(/^http:\/\//i, 'https://');
+}
+
+function computeAge(birthday, deathday = null) {
+  if (!birthday) return null;
+  const birthDate = new Date(birthday);
+  if (isNaN(birthDate.getTime())) return null;
+  const endDate = deathday ? new Date(deathday) : new Date();
+  if (isNaN(endDate.getTime())) return null;
+  return Math.floor((endDate - birthDate) / (365.25 * 24 * 60 * 60 * 1000));
+}
+
+function parseWikidataDate(timeStr) {
+  if (!timeStr) return null;
+  const match = String(timeStr).match(/\+?(\d{4})-(\d{2})-(\d{2})/);
+  if (!match) return null;
+  const month = match[2] === '00' ? '01' : match[2];
+  const day = match[3] === '00' ? '01' : match[3];
+  return `${match[1]}-${month}-${day}`;
+}
+
+function parseWikidataHeightCm(claim) {
+  const val = claim?.mainsnak?.datavalue?.value;
+  const amount = Number(String(val?.amount || '').replace(/^\+/, ''));
+  if (!Number.isFinite(amount) || amount <= 0) return null;
+  const unitUrl = String(val?.unit || '');
+  let cm = null;
+  if (unitUrl.endsWith('/Q174728')) cm = amount; // centimetre
+  else if (unitUrl.endsWith('/Q11573')) cm = amount * 100; // metre
+  else if (unitUrl.endsWith('/Q3710')) cm = amount * 30.48; // foot
+  else if (unitUrl.endsWith('/Q218593')) cm = amount * 2.54; // inch
+  else if (amount >= 100 && amount <= 240) cm = amount;
+  else if (amount >= 1.0 && amount <= 2.4) cm = amount * 100;
+  const rounded = cm ? Math.round(cm) : null;
+  return rounded && rounded >= 100 && rounded <= 240 ? rounded : null;
+}
+
+const TMDB_GENRES = {
+  28: 'Action',
+  12: 'Adventure',
+  16: 'Animation',
+  35: 'Comedy',
+  80: 'Crime',
+  99: 'Documentary',
+  18: 'Drama',
+  10751: 'Family',
+  14: 'Fantasy',
+  36: 'History',
+  27: 'Horror',
+  10402: 'Music',
+  9648: 'Mystery',
+  10749: 'Romance',
+  878: 'Sci-Fi',
+  53: 'Thriller',
+  10752: 'War',
+  37: 'Western',
+  10759: 'Action & Adventure',
+  10765: 'Sci-Fi & Fantasy',
+};
+
+function validateHumanHeightCm(cm) {
+  const rounded = cm ? Math.round(cm) : null;
+  return rounded && rounded >= 100 && rounded <= 240 ? rounded : null;
+}
+
+function extractHeightFromText(text) {
+  if (!text) return null;
+  const s = String(text);
+
+  // e.g. 1.78 m or 1.78m
+  const mMatch = s.match(/\b([12]\.\d{2})\s*m(?:eters?|etres?)?\b/i);
+  if (mMatch) return validateHumanHeightCm(parseFloat(mMatch[1]) * 100);
+
+  // e.g. 178 cm
+  const cmMatch = s.match(/\b(1[4-9]\d|2[0-3]\d)\s*cm\b/i);
+  if (cmMatch) return validateHumanHeightCm(parseInt(cmMatch[1], 10));
+
+  // e.g. 5 ft 10 in, 5' 10", 5′10″, 5 feet 10 inches
+  const ftInMatch = s.match(/\b([4-7])\s*(?:ft|feet|'|′)\s*(?:(\d{1,2})(?:\s*(?:in|inches|"|″))?)?\b/i);
+  if (ftInMatch && (/ft|feet|'|′/i.test(ftInMatch[0]))) {
+    const feet = parseInt(ftInMatch[1], 10);
+    const inches = ftInMatch[2] ? parseInt(ftInMatch[2], 10) : 0;
+    if (inches >= 0 && inches <= 11) {
+      return validateHumanHeightCm((feet * 12 + inches) * 2.54);
+    }
+  }
+  return null;
+}
+
+function extractHeightFromWikitext(wikitext) {
+  if (!wikitext) return null;
+  const heightLineMatch = String(wikitext).match(/\|\s*height\s*=\s*([^\n\r]+)/i);
+  if (!heightLineMatch) return null;
+  const line = heightLineMatch[1];
+
+  // Template: {{height|ft=5|in=10}} or {{height|m=1.78}} or {{height|cm=178}}
+  const tmplFtIn = line.match(/\{\{\s*height\b[^}]*?\|ft\s*=\s*(\d)(?:[^}]*?\|in\s*=\s*([\d.]+))?/i);
+  if (tmplFtIn) {
+    const ft = parseFloat(tmplFtIn[1]);
+    const inc = tmplFtIn[2] ? parseFloat(tmplFtIn[2]) : 0;
+    return validateHumanHeightCm((ft * 12 + inc) * 2.54);
+  }
+  const tmplCm = line.match(/\{\{\s*height\b[^}]*?\|cm\s*=\s*([\d.]+)/i);
+  if (tmplCm) return validateHumanHeightCm(parseFloat(tmplCm[1]));
+  const tmplM = line.match(/\{\{\s*height\b[^}]*?\|m\s*=\s*([\d.]+)/i);
+  if (tmplM) return validateHumanHeightCm(parseFloat(tmplM[1]) * 100);
+
+  // Template: {{convert|5|ft|10|in|cm}} or {{convert|1.78|m|ftin}}
+  const convFtIn = line.match(/\{\{\s*convert\|(\d+)\|ft\|([\d.]+)\|in/i);
+  if (convFtIn) return validateHumanHeightCm((parseInt(convFtIn[1], 10) * 12 + parseFloat(convFtIn[2])) * 2.54);
+  const convM = line.match(/\{\{\s*convert\|([\d.]+)\|m\b/i);
+  if (convM) return validateHumanHeightCm(parseFloat(convM[1]) * 100);
+  const convCm = line.match(/\{\{\s*convert\|([\d.]+)\|cm\b/i);
+  if (convCm) return validateHumanHeightCm(parseFloat(convCm[1]));
+
+  return extractHeightFromText(line);
+}
+
+function computeCareerStats(rawCredits = []) {
+  if (!Array.isArray(rawCredits) || rawCredits.length === 0) return null;
+  const seen = new Set();
+  let movieCount = 0;
+  let tvCount = 0;
+  let ratingSum = 0;
+  let ratingCount = 0;
+  const years = [];
+  const genreCounts = new Map();
+
+  for (const item of rawCredits) {
+    const type = item.media_type === 'tv' || item.mediaType === 'tv' ? 'tv' : 'movie';
+    const key = `${type}:${item.id || item.title || item.name}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+
+    if (type === 'tv') tvCount++;
+    else movieCount++;
+
+    const score = Number(item.vote_average ?? item.rating);
+    if (Number.isFinite(score) && score > 0) {
+      ratingSum += score;
+      ratingCount++;
+    }
+
+    if (Array.isArray(item.genre_ids)) {
+      for (const gid of item.genre_ids) {
+        const gName = TMDB_GENRES[gid];
+        if (gName) genreCounts.set(gName, (genreCounts.get(gName) || 0) + 1);
+      }
+    }
+
+    const yStr = String(item.release_date || item.first_air_date || item.year || '').slice(0, 4);
+    const yNum = Number(yStr);
+    if (Number.isInteger(yNum) && yNum >= 1920 && yNum <= 2035) {
+      years.push(yNum);
+    }
+  }
+
+  const totalCredits = movieCount + tvCount;
+  if (totalCredits === 0) return null;
+
+  const moviePct = Math.round((movieCount / totalCredits) * 100);
+  const tvPct = 100 - moviePct;
+  const avgRating = ratingCount > 0 ? Math.round((ratingSum / ratingCount) * 10) / 10 : null;
+  const topGenres = Array.from(genreCounts.entries())
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, 3)
+    .map(([name]) => name);
+
+  let firstYear = null;
+  let latestYear = null;
+  let timeline = [];
+  if (years.length > 0) {
+    firstYear = Math.min(...years);
+    latestYear = Math.max(...years);
+    const buckets = 6;
+    const span = Math.max(1, latestYear - firstYear + 1);
+    const counts = new Array(buckets).fill(0);
+    for (const y of years) {
+      const idx = Math.min(buckets - 1, Math.floor(((y - firstYear) / span) * buckets));
+      counts[idx]++;
+    }
+    const maxCount = Math.max(1, ...counts);
+    timeline = counts.map((count, idx) => {
+      const startY = Math.round(firstYear + (idx * span) / buckets);
+      const endY = Math.round(firstYear + ((idx + 1) * span) / buckets - (idx < buckets - 1 ? 1 : 0));
+      return {
+        label: startY === endY ? String(startY) : `${startY}–${endY}`,
+        count,
+        pct: Math.round((count / maxCount) * 100),
+      };
+    });
+  }
+
+  return {
+    totalCredits,
+    movieCount,
+    tvCount,
+    moviePct,
+    tvPct,
+    avgRating,
+    topGenres,
+    firstYear,
+    latestYear,
+    timeline,
+  };
 }
 
 function isChildRole(character) {

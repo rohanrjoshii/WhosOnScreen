@@ -30,26 +30,42 @@ export const netflixDetector = {
     let title = null;
     let type = null;
 
-    // Method 1: Page <title> tag — usually "Title | Netflix"
-    const pageTitle = document.title;
-    if (pageTitle && pageTitle !== 'Netflix') {
-      title = pageTitle.replace(/\s*\|\s*Netflix\s*$/i, '').trim();
+    // Method 1: Active Netflix video player title element (check before document.title during /watch playback)
+    let season = null;
+    let episode = null;
+    const selectors = [
+      '[data-uia="video-title"]',
+      '.video-title',
+      '.ellipsize-text',
+      '.title-card-container .title-card',
+    ];
+    for (const sel of selectors) {
+      const el = document.querySelector(sel);
+      if (!el?.textContent?.trim()) continue;
+      // Netflix often renders <h4>Show</h4><span>S1:E1</span><span>Episode</span>
+      const primaryHeading = el.querySelector?.('h4, h1, .title')?.textContent?.trim();
+      const firstSpan = !primaryHeading ? el.querySelector?.('span')?.textContent?.trim() : null;
+      const fullText = el.textContent.trim();
+      const seMatch = fullText.match(/S(\d{1,2})\s*[:\-–.]?\s*E(\d{1,3})/i);
+      if (seMatch) {
+        season = parseInt(seMatch[1], 10);
+        episode = parseInt(seMatch[2], 10);
+        type = 'tv';
+      }
+      title = (primaryHeading || firstSpan || fullText)
+        .replace(/S\d{1,2}\s*[:\-–.]?\s*E\d{1,3}.*$/i, '')
+        .trim();
+      if (title) break;
     }
 
-    // Method 2: Netflix's video title element (class names change, so we try several)
+    // Method 2: Page <title> tag — usually "Title | Netflix" or "Watch Title | Netflix"
     if (!title) {
-      const selectors = [
-        '[data-uia="video-title"]',
-        '.video-title',
-        '.ellipsize-text',
-        '.title-card-container .title-card',
-      ];
-      for (const sel of selectors) {
-        const el = document.querySelector(sel);
-        if (el?.textContent?.trim()) {
-          title = el.textContent.trim();
-          break;
-        }
+      const pageTitle = document.title;
+      if (pageTitle && !/^(?:Home\s*-\s*)?Netflix$/i.test(pageTitle.trim())) {
+        title = pageTitle
+          .replace(/^Watch\s+/i, '')
+          .replace(/\s*\|\s*Netflix\s*$/i, '')
+          .trim();
       }
     }
 
@@ -64,10 +80,21 @@ export const netflixDetector = {
 
     if (!title) return null;
 
+    if (!season && /\b(?:Season|Part)\s+\d+\b/i.test(title)) {
+      const sm = title.match(/\b(?:Season|Part)\s+(\d+)\b/i);
+      if (sm) season = parseInt(sm[1], 10);
+      type = 'tv';
+    }
+    title = title
+      .replace(/\s*[:\-–|]\s*(?:Season|Part|Volume)\s+\d+.*$/i, '')
+      .trim();
+
     return {
       title,
       type: type || null,
       year: null,
+      season,
+      episode,
       platform: 'netflix',
       platformId: videoId,
     };
